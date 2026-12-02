@@ -140,10 +140,13 @@
    * anything outside the 640x360 set. Call inside ctx.save()/restore().
    */
   K.applyCamera = function (ctx, cam, shake) {
-    var z = Math.max(1, cam.z || 1);
-    var hw = DB.W / 2 / z, hh = DB.H / 2 / z;
+    var sx = shake ? shake.x || 0 : 0, sy = shake ? shake.y || 0 : 0;
+    var ax = Math.abs(sx), ay = Math.abs(sy);
+    // While shaking, zoom in just enough (and keep the centre far enough from the set edges) that
+    // the shaken frame still shows only the set, never the bare canvas behind it.
+    var z = Math.max(1, cam.z || 1, 1 + 2 * Math.max(ax / DB.W, ay / DB.H));
+    var hw = (DB.W / 2 + ax) / z, hh = (DB.H / 2 + ay) / z;
     var x = U.clamp(cam.x, hw, DB.W - hw), y = U.clamp(cam.y, hh, DB.H - hh);
-    var sx = shake ? shake.x : 0, sy = shake ? shake.y : 0;
     ctx.translate(DB.W / 2 + sx, DB.H / 2 + sy);
     ctx.scale(z, z);
     ctx.translate(-x, -y);

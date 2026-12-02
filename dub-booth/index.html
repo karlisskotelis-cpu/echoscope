@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#12141d">
+  <meta name="description" content="DUB BOOTH: dub short cartoon scenes with your own voice, then premiere your dub.">
+  <title>DUB BOOTH</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312141d'/%3E%3Ccircle cx='32' cy='32' r='15' fill='%23ff3b3b'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23ffb347' stroke-width='4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Icon sprite (inline so it works from file://) -->
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" fill="currentColor"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="2.5" fill="currentColor"/></symbol>
+    <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="currentColor"/></symbol>
+    <symbol id="i-retake" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M3.5 3.5v5h5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-listen" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><rect x="2.5" y="13" width="5" height="8" rx="2" fill="currentColor"/><rect x="16.5" y="13" width="5" height="8" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.8l2.75 5.9 6.45.75-4.78 4.4 1.3 6.37L12 17.04l-5.72 3.18 1.3-6.37L2.8 9.45l6.45-.75z" fill="currentColor"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M10.3 2.5h3.4l.5 2.6a7.6 7.6 0 0 1 1.9 1.1l2.5-.9 1.7 2.9-2 1.8a7.7 7.7 0 0 1 0 2.2l2 1.8-1.7 2.9-2.5-.9a7.6 7.6 0 0 1-1.9 1.1l-.5 2.6h-3.4l-.5-2.6a7.6 7.6 0 0 1-1.9-1.1l-2.5.9-1.7-2.9 2-1.8a7.7 7.7 0 0 1 0-2.2l-2-1.8 1.7-2.9 2.5.9a7.6 7.6 0 0 1 1.9-1.1z" fill="currentColor"/><circle cx="12" cy="12" r="3.2" fill="#12141d"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3.5v11m-5-5 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 19.5h15" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-phones" viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="14" width="4.5" height="7" rx="1.8" fill="currentColor"/><rect x="16.5" y="14" width="4.5" height="7" rx="1.8" fill="currentColor"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="currentColor"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-bubble" viewBox="0 0 24 24"><path d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9l-5 3.5v-3.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5z" fill="currentColor"/><circle cx="8" cy="11.5" r="1.4" fill="#12141d"/><circle cx="12" cy="11.5" r="1.4" fill="#12141d"/><circle cx="16" cy="11.5" r="1.4" fill="#12141d"/></symbol>
+  </svg>
+
+  <div class="app" id="app" data-screen="title">
+    <header class="topbar" id="topbar">
+      <button class="brand" id="brandBtn" type="button" title="Back to the title screen">
+        <span class="brand-dot" aria-hidden="true"></span><span class="brand-a">DUB</span><span class="brand-b">BOOTH</span>
+      </button>
+      <div class="crumb" id="crumb"></div>
+      <button class="mode-chip" id="modeChip" type="button" title="Input mode: click to change">
+        <svg class="i"><use href="#i-mic"></use></svg><span id="modeChipLabel">MIC</span>
+      </button>
+      <button class="icon-btn" id="gearBtn" type="button" aria-label="Settings" title="Settings">
+        <svg class="i"><use href="#i-gear"></use></svg>
+      </button>
+    </header>
+
+    <main class="stagearea">
+      <!-- ============ TITLE ============ -->
+      <section class="screen screen-title is-active" id="scr-title" data-screen="title" aria-labelledby="titleSign">
+        <div class="title-wrap">
+          <div class="onair" aria-hidden="true"><span>ON AIR</span></div>
+          <div class="sign">
+            <span class="sign-screw s1" aria-hidden="true"></span><span class="sign-screw s2" aria-hidden="true"></span>
+            <span class="sign-screw s3" aria-hidden="true"></span><span class="sign-screw s4" aria-hidden="true"></span>
+            <h1 class="neon" id="titleSign"><span class="neon-a">D<span class="flick">U</span>B</span><span class="neon-b">BOOTH</span></h1>
+          </div>
+          <p class="tagline">Every scene needs a voice. Yours.</p>
+          <ol class="howto">
+            <li><b>1</b><span><strong>Watch</strong> the scene on the monitor</span></li>
+            <li><b>2</b><span><strong>Voice</strong> each line right on cue</span></li>
+            <li><b>3</b><span><strong>Premiere</strong> your dub, lip-synced</span></li>
+          </ol>
+          <button class="btn btn-big btn-amber" id="enterBtn" type="button">Enter the booth</button>
+          <p class="note"><svg class="i"><use href="#i-phones"></use></svg> Headphones recommended, so the scene doesn't leak into your mic.</p>
+          <p class="alert" id="fatal" role="alert" hidden></p>
+        </div>
+        <footer class="credits">All scenes, art, music and sfx are original and procedurally generated.</footer>
+      </section>
+
+      <!-- ============ MIC CHECK ============ -->
+      <section class="screen screen-mic" id="scr-mic" data-screen="mic" aria-labelledby="micTitle">
+        <div class="panel mic-card">
+          <h2 id="micTitle">Mic check</h2>
+          <p class="mic-status" id="micStatus" aria-live="polite">Getting ready...</p>
+          <div class="mic-meter"><canvas id="micMeterCv" aria-hidden="true"></canvas></div>
+          <ol class="mic-steps" id="micSteps">
+            <li data-step="allow"><i></i>Allow the microphone</li>
+            <li data-step="quiet"><i></i>Stay quiet for a second</li>
+            <li data-step="speak"><i></i>Say something!</li>
+          </ol>
+          <div class="alert" id="micError" role="alert" hidden></div>
+          <div class="row">
+            <button class="btn" id="micBack" type="button"><svg class="i"><use href="#i-back"></use></svg>Back</button>
+            <button class="btn" id="micRetry" type="button" hidden><svg class="i"><use href="#i-retake"></use></svg>Try again</button>
+            <button class="btn btn-amber" id="micContinue" type="button" disabled>Continue<svg class="i"><use href="#i-next"></use></svg></button>
+          </div>
+          <div class="divider"><span>or</span></div>
+          <button class="btn btn-ghost btn-wide" id="micBabble" type="button"><svg class="i"><use href="#i-bubble"></use></svg>No mic? Play in Babble mode</button>
+          <p class="hint">In Babble mode you hold the big TALK button<span class="kb-only"> (or <kbd>Space</kbd>)</span> and your character babbles in their own voice.</p>
+        </div>
+      </section>
+
+      <!-- ============ REEL SHELF ============ -->
+      <section class="screen screen-reels" id="scr-reels" data-screen="reels" aria-labelledby="reelsTitle">
+        <div class="shelf-head">
+          <div>
+            <h2 id="reelsTitle">Reel shelf</h2>
+            <p id="reelsHint">Pick a reel to dub. Hover or focus one for a sneak peek.</p>
+          </div>
+          <button class="btn btn-ghost" id="reelsBack" type="button"><svg class="i"><use href="#i-back"></use></svg>Title</button>
+        </div>
+        <div class="shelf" id="shelf" role="list"></div>
+        <p class="alert" id="shelfEmpty" hidden>No reels found. The scene files in <code>js/scenes/</code> didn't load.</p>
+      </section>
+
+      <!-- ============ BOOTH ============ -->
+      <section class="screen screen-booth" id="scr-booth" data-screen="booth" aria-label="Recording booth">
+        <div class="booth">
+          <div class="stage">
+            <div class="monitor" id="monitor" tabindex="-1">
+              <div class="glass">
+                <canvas id="monCv" aria-label="Scene monitor"></canvas>
+                <div class="scanlines" aria-hidden="true"></div>
+                <div class="glare" aria-hidden="true"></div>
+                <div class="slate" id="slate">TAKE 1 · LINE 1/1</div>
+                <div class="tally" id="tally"><i></i><span id="tallyText">STBY</span></div>
+                <div class="countdown" id="countdown" aria-hidden="true"></div>
+                <div class="stamp" id="stamp" role="status" aria-live="polite"></div>
+                <div class="busy" id="busy" hidden><span></span><span></span><span></span></div>
+              </div>
+              <div class="bezel-plate" aria-hidden="true"><span class="led"></span>DB-640 STUDIO REFERENCE</div>
+            </div>
+
+            <div class="subtitle" id="subtitle">
+              <span class="sub-who" id="subWho"></span>
+              <span class="sub-text" id="subText"></span>
+            </div>
+
+            <div class="deck">
+              <div class="tape" id="tape"><canvas id="tapeCv" aria-hidden="true"></canvas></div>
+              <div class="vu" title="Input level"><canvas id="vuCv" aria-hidden="true"></canvas><span>VU</span></div>
+            </div>
+
+            <div class="controls" id="controls">
+              <button class="btn ctl" id="btnRehearse" type="button"><svg class="i"><use href="#i-play"></use></svg><span class="lbl">Rehearse</span><kbd>P</kbd></button>
+              <button class="btn ctl btn-rec" id="btnRecord" type="button"><svg class="i"><use href="#i-rec"></use></svg><span class="lbl">Record</span><kbd>Enter</kbd></button>
+              <button class="btn ctl" id="btnListen" type="button"><svg class="i"><use href="#i-listen"></use></svg><span class="lbl">Listen</span><kbd>L</kbd></button>
+              <button class="btn ctl" id="btnNext" type="button"><span class="lbl">Next line</span><svg class="i"><use href="#i-next"></use></svg><kbd>Enter</kbd></button>
+              <button class="talk" id="btnTalk" type="button" hidden>
+                <svg class="i"><use href="#i-bubble"></use></svg><span>HOLD TO TALK</span><small class="kb-only">or hold Space</small>
+              </button>
+            </div>
+          </div>
+
+          <aside class="script" aria-label="Script">
+            <div class="paper">
+              <div class="paper-head"><span>SCRIPT</span><b id="scriptTitle"></b></div>
+              <ol class="lines" id="lineList"></ol>
+              <div class="paper-foot" id="scriptFoot"></div>
+            </div>
+            <button class="btn btn-gold btn-premiere" id="btnPremiere" type="button" disabled><svg class="i"><use href="#i-star"></use></svg>Premiere<small class="pb-sub" id="premiereSub"></small></button>
+            <button class="btn btn-ghost" id="btnBackReels" type="button"><svg class="i"><use href="#i-back"></use></svg>Reels <kbd>Esc</kbd></button>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============ PREMIERE ============ -->
+      <section class="screen screen-premiere" id="scr-premiere" data-screen="premiere" aria-label="Premiere">
+        <div class="theater">
+          <div class="marquee" aria-hidden="true"><span class="bulbs"></span><b>NOW SHOWING</b><em id="marqueeTitle"></em><span class="bulbs"></span></div>
+          <div class="cinema" id="cinema">
+            <canvas id="premCv" aria-label="Premiere screen"></canvas>
+            <div class="curtain left" aria-hidden="true"></div>
+            <div class="curtain right" aria-hidden="true"></div>
+            <div class="export-badge" id="exportBadge" hidden><i></i>RECORDING VIDEO <span id="exportProg"></span></div>
+          </div>
+          <div class="prem-bar">
+            <button class="btn btn-ghost" id="btnSkip" type="button">Skip to results <kbd>Esc</kbd></button>
+          </div>
+        </div>
+        <div class="results" id="results" hidden>
+          <div class="results-card" role="dialog" aria-labelledby="resTitle">
+            <div class="res-top">
+              <div class="grade" id="resGrade">A</div>
+              <div class="res-head">
+                <p class="res-kicker">Premiere results</p>
+                <h2 id="resTitle">Scene</h2>
+                <p class="res-total" id="resTotal"></p>
+                <p class="res-best" id="resBest"></p>
+              </div>
+            </div>
+            <ol class="res-lines" id="resLines"></ol>
+            <div class="row res-actions">
+              <button class="btn btn-amber" id="btnAgain" type="button"><svg class="i"><use href="#i-play"></use></svg>Watch again</button>
+              <button class="btn" id="btnSave" type="button"><svg class="i"><use href="#i-down"></use></svg>Save video</button>
+              <button class="btn" id="btnFix" type="button"><svg class="i"><use href="#i-pencil"></use></svg>Retake lines</button>
+              <button class="btn" id="btnReels" type="button"><svg class="i"><use href="#i-back"></use></svg>Back to reels</button>
+            </div>
+            <p class="res-note" id="resNote" aria-live="polite"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ============ SETTINGS ============ -->
+    <div class="modal" id="settings" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+        <div class="modal-head">
+          <h2 id="setTitle">Settings</h2>
+          <button class="icon-btn" id="setClose" type="button" aria-label="Close settings"><svg class="i"><use href="#i-close"></use></svg></button>
+        </div>
+        <fieldset class="seg">
+          <legend>Input mode</legend>
+          <label><input type="radio" name="mode" value="mic"><span><svg class="i"><use href="#i-mic"></use></svg>Microphone</span></label>
+          <label><input type="radio" name="mode" value="babble"><span><svg class="i"><use href="#i-bubble"></use></svg>Babble</span></label>
+        </fieldset>
+        <p class="set-status" id="setMicStatus" aria-live="polite"></p>
+        <label class="field" for="syncRange">
+          <span class="field-row"><span>Mic sync offset</span><output id="syncOut">0 ms</output></span>
+          <input type="range" id="syncRange" min="-200" max="200" step="5">
+          <small>If your takes sound late on playback, slide left. Early? Slide right.</small>
+        </label>
+        <label class="field" for="volRange">
+          <span class="field-row"><span>Master volume</span><output id="volOut">80%</output></span>
+          <input type="range" id="volRange" min="0" max="100" step="1">
+        </label>
+        <label class="check"><input type="checkbox" id="ticksChk"><span>Soft countdown ticks before each take</span></label>
+        <div class="set-actions">
+          <button class="btn btn-ghost" id="micAgainBtn" type="button"><svg class="i"><use href="#i-mic"></use></svg>Run mic check</button>
+          <button class="btn btn-ghost btn-danger" id="resetBtn" type="button">Reset progress</button>
+        </div>
+        <p class="set-status" id="resetMsg" aria-live="polite"></p>
+        <div class="modal-foot"><button class="btn btn-amber" id="setDone" type="button">Done</button></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <script src="js/util.js"></script>
+  <script src="js/kit.js"></script>
+  <script src="js/scenes/marigold.js"></script>
+  <script src="js/scenes/orbit.js"></script>
+  <script src="js/scenes/hedgerow.js"></script>
+  <script src="js/scenes/fifthstreet.js"></script>
+  <script src="js/scenes/trolltoll.js"></script>
+  <script src="js/scenes/souffle.js"></script>
+  <script src="js/scenes/sockomatic.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

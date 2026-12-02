@@ -446,10 +446,14 @@
     ctx.textAlign = 'left';
     var hudCol = alert > 0.1 ? '#ff7a7a' : FACE;
     ctx.fillStyle = hudCol;
-    var rng = t < T_SWERVE ? 'RANGE ' + ((T_SWERVE - t) * 0.37).toFixed(2) + ' km' : t < T_FIELD - 0.5 ? 'RANGE  ---' : 'RANGE 0.41 km';
-    ctx.fillText(rng, x + 8, y + 7);
-    ctx.textAlign = 'right';
-    ctx.fillText('HELM: UNIT-7', x + w - 8, y + 7);
+    // The two rock inserts crop the top corners of the screen, so the readouts would be cut mid-word: leave them out of those shots.
+    var insert = (t >= 6.05 && t < 6.8) || (t >= T_FIELD && t < T_FAINT);
+    if (!insert) {
+      var rng = t < T_SWERVE ? 'RANGE ' + ((T_SWERVE - t) * 0.37).toFixed(2) + ' km' : t < T_FIELD - 0.5 ? 'RANGE  ---' : 'RANGE 0.41 km';
+      ctx.fillText(rng, x + 8, y + 7);
+      ctx.textAlign = 'right';
+      ctx.fillText('HELM: UNIT-7', x + w - 8, y + 7);
+    }
     if (!R.gone && R.r > 9 && t < T_SWERVE - 0.15 && (alert < 0.1 || Math.sin(t * 12) > -0.4)) {
       var bs = R.r + 6;
       ctx.strokeStyle = hudCol;
@@ -468,7 +472,11 @@
       ctx.fillStyle = '#ffd0d0';
       ctx.font = '900 10px ' + MONO;
       ctx.textAlign = 'center';
-      ctx.fillText(t < T_FIELD - 0.5 ? '!! COLLISION COURSE !!' : '!! ASTEROID FIELD AHEAD !!', VCX, y + h - 19);
+      // The alarm text sits right of centre (and the collision one stays short), so it reads whole in every
+      // alarm-era shot: clear of Nova's head in the wides and her begging close-up, inside UNIT-7's push-in.
+      var field = t >= T_FIELD - 0.5;
+      var bx = field ? VCX + 50 : t >= 18.6 && t < 21.6 ? VCX + 44 : VCX + 80;
+      ctx.fillText(field ? '!! ASTEROID FIELD AHEAD !!' : '!! COLLISION !!', bx, y + h - 19);
     } else if (t > T_SWERVE + 0.5 && t < T_FIELD - 0.5) {
       ctx.fillStyle = FACE;
       ctx.font = '900 10px ' + MONO;
