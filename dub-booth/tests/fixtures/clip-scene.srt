@@ -1,0 +1,32 @@
+1
+00:00:00,500 --> 00:00:01,800
+NARRATOR: Before the segment starts.
+
+2
+00:00:03,400 --> 00:00:05,200
+VERA: Who left the projector running?
+
+3
+00:00:05,900 --> 00:00:07,600
+[DESMOND] Not me. I was out back.
+
+4
+00:00:08,200 --> 00:00:10,000
+VERA: Then who keeps <i>changing</i> the reels?
+
+5
+00:00:11,000 --> 00:00:13,400
+- Ghosts, probably.
+- Very funny.
+
+6
+00:00:15,000 --> 00:00:16,800
+DESMOND: Let&apos;s just finish the scene.
+
+7
+00:00:18,200 --> 00:00:19,600
+{\an8}VERA: Fine.
+
+8
+00:00:21,000 --> 00:00:22,400
+VERA: After the segment ends.

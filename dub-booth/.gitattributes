@@ -1,0 +1,4 @@
+# Windows launchers must keep CRLF line endings; the shell launcher must keep LF.
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.sh text eol=lf

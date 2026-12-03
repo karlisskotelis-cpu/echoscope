@@ -66,7 +66,7 @@ S is 90 or more, A is 78, B is 62, C is 45, and anything lower is D.
 | Where | Key | Action |
 | --- | --- | --- |
 | Title | Enter | Enter the booth |
-| Reel shelf | Arrow keys, Enter | Move between reels, open one |
+| Reel shelf | Arrow keys, Enter | Move between reels (and the Your Clip / Famous scenes cards), open one |
 | Reel shelf, mic check | Esc | Back |
 | Booth | Enter | Record the selected line. If it already has a take, go to the next line, or to the premiere when all are done (a silent "dead air" take is recorded again instead) |
 | Booth | R | Record (and retake) |
@@ -76,25 +76,101 @@ S is 90 or more, A is 78, B is 62, C is 45, and anything lower is D.
 | Booth | Up / Down | Select a line |
 | Booth | Space (hold) | Talk, in Babble mode |
 | Booth | Esc | Cancel a take, stop playback, or go back to the reel shelf |
+| Clip setup | Space | Play / pause the clip (right after a link or file loads, Play has the focus, so Space works at once) |
+| Clip setup | M (hold) | Mark a line: press when someone starts talking, let go when they stop |
+| Clip setup | Backspace | Undo your last mark |
+| Clip setup | Left / Right | Jump 1 s back / forward (with Shift: 5 s) |
+| Clip setup | Enter | Start dubbing |
+| Clip setup | Esc | Stop marking, stop the preview, or leave a text field; else back to the reel shelf |
 | Premiere | Esc | Skip to the results (or cancel the video recording) |
 | Settings | Esc | Close |
 
 All of these are buttons too, so the game is fully playable by touch or with a mouse. Every button can be
 reached with Tab. The game respects `prefers-reduced-motion`.
 
+## Dub real clips
+
+Besides the cartoon reels you can dub real scenes from TV shows and movies. On the reel shelf, pick
+**+ Your Clip**, or one of the **Famous scenes** under the reels (the *Your Clip* and *Famous scenes ↓* buttons
+under the shelf's title jump straight there). The clip setup screen has three ways in:
+
+1. **Paste a link** to a YouTube video (watch links, youtu.be, Shorts, /embed/, /live/, m. and music.
+   addresses, or a bare 11-character id; a `t=` time becomes the segment start) or a TikTok video (the address
+   with `/video/` in it; short vm./vt. links can't be opened by the game, so open them in the browser first and
+   copy the full address).
+2. **Choose a video file** on your device (or drop one onto the shelf or the setup screen, optionally with an
+   `.srt` / `.vtt` subtitle file). MP4 (H.264) and WebM play almost everywhere.
+3. **Famous scenes**: 16 short scenes from official YouTube channels.
+
+Then:
+
+- **Segment.** Up to 90 seconds of the clip. Scrub to a spot and press *Set start here* / *Set end here*. The
+  default is the first 45 seconds (or the part around the first subtitles). If you never set the end yourself,
+  *Start dubbing* ends the scene 2 seconds after your last line, so you don't sit through a long silent tail (a
+  message says so when that cuts more than a few seconds; *Edit lines* and *Set end here* change it).
+- **Lines.** Either *import subtitles* (`.srt` or `.vtt`: speaker names like `JOHN:` or `[JOHN]` and dialogue
+  dashes are recognised, cues too short to dub are skipped and lines over 8 s are flagged), or **mark them by
+  hand**: play the clip and hold **M** (or press and hold the big **MARK LINE** button) while someone talks. Press
+  when they start, let go when they stop. Marks are moved 0.15 s earlier to make up for your reaction time. New
+  lines alternate between Speaker 1 and Speaker 2; tap a line's speaker to switch it, and add or rename speakers
+  above the list. Typing what they say is optional: a line without text shows "(say their line!)". Every line can
+  be nudged by 0.1 s, typed in exactly, previewed with a second either side, or deleted. **Backspace** undoes your
+  last mark. Overlapping lines are trimmed (the later line wins).
+- **Original sound while you dub** (for Listen and the premiere): *Duck* (the default: the clip's sound fades out
+  under each of your lines, so music and noise stay but the original dialogue goes), *Low* (15 %), *Off* or *Full*.
+- **Start dubbing** (Enter) opens the booth with the clip on the monitor. Rehearse plays the clip with its own
+  sound (the original actors are your guide). During takes the clip is silent, unless you turn on *Hear the
+  original during takes* in Settings (use headphones, or the mic will pick it up). Listen and the premiere mix your
+  takes with the clip's sound as chosen above. In Babble mode every speaker gets their own voice.
+
+If a clip can't be loaded (a bad link, a video that can't be embedded, no connection, a file the browser can't
+play), the setup says why in one message with **Try again** and **Pick another clip**, and nothing of it is left
+running.
+
+Each clip's setup (segment, lines, speakers, audio mode) is saved in this browser, so loading the same clip again
+restores it, and a Famous scene you've marked goes straight to the booth next time ("Ready" on its card; *Edit
+lines* in the booth takes you back to the setup). A card only says "Ready" when its saved lines are inside the
+saved segment; otherwise it says "Mark lines first". Your best grade per clip is saved too.
+
+**What leaves your device.** Nothing you make. Video files are played straight from your disk (a `blob:` URL):
+they are never uploaded or copied. YouTube and TikTok clips play inside the platforms' own official embedded
+players (YouTube's IFrame Player API and TikTok's embed player); the game never downloads, records or stores
+their videos. Those players are only loaded when you open a clip. The Famous scenes thumbnails (from
+`i.ytimg.com`) are only requested when the game runs from the local server and the Famous scenes section comes on
+screen (or you focus or hover one of its cards, or press *Famous scenes ↓*). Your takes stay in memory and your
+settings in `localStorage`.
+
+**Limits.**
+
+- *Save video* works for clips from files (the clip, your takes and the captions are recorded just like a cartoon
+  premiere). It is hidden for YouTube and TikTok clips: the platform's player can't be recorded by a web page.
+- TikTok's player can only mute: *Duck* mutes the original under your lines and *Low* isn't available.
+- YouTube and TikTok decide what plays: a video whose owner turned off embedding, or that was removed, shows a
+  plain message instead. Their own player starts the video, so the first frame can take a moment to appear.
+- YouTube and TikTok clips need the game to run from a local web server (see below). From `file://` the Famous
+  scene cards say *Needs local server* and the setup explains how to start it. The built-in reels and video files
+  work either way.
+
 ## How to run
 
 No build step and no dependencies. Either:
 
-- open `index.html` directly in a browser (file://), or
-- serve the folder with any static server, for example:
+- open `index.html` directly in a browser (file://): the cartoon reels and your own video files work, or
+- run the local server, which YouTube and TikTok clips need (their players refuse pages opened from disk):
+  - **Windows:** double-click `start.bat`. It serves the folder on http://localhost:8765 (with Python 3.7 or newer
+    if you have it, otherwise with the bundled PowerShell server `serve.ps1`) and opens your browser. It always
+    serves its own folder (also from a network share), and tells you to unzip the game first if it's started from
+    inside the zip.
+  - **Mac / Linux:** run `./start.sh` (it uses `python3 -m http.server 8765` and opens your browser).
+  - Then play at http://localhost:8765. Press Ctrl+C in the server window to stop it.
+- or serve the folder with any static server, for example:
 
   ```sh
   cd dub-booth
-  python3 -m http.server
+  python3 -m http.server 8765
   ```
 
-  and visit http://localhost:8000.
+  and visit http://localhost:8765.
 
 ### Browser notes
 
@@ -118,8 +194,14 @@ SHOTS_DIR=/some/dir node dub-booth/tests/smoke.js   # also save screenshots of e
 
 It takes about eight minutes. `PHASES=C,D node dub-booth/tests/smoke.js` runs just some phases. It checks:
 
-- **Static:** `index.html` loads util, kit, every scene file, audio and game, in that order, with no
-  modules or network URLs.
+- **Static:** `index.html` loads util, kit, every scene file, audio, featured, the clip scripts (links, subs,
+  providers, setup) and game, in that order, with no modules. No file contains a network URL, except the clip
+  scripts and the shelf, which may only name the official YouTube / TikTok player hosts and the YouTube
+  thumbnail host. Bare `https://` / `http://localhost` strings, protocol-relative `//host` URLs (in HTML, JS and
+  CSS), dynamic `import()` and web workers are flagged too, apart from a few listed exceptions (the local-server
+  hint and the code that builds the official player addresses).
+- **Network, at run time:** every phase's browser fails any request that isn't to the page's own files, so a
+  network request the static check missed fails the run.
 - **A, mic mode, desktop:** a fake microphone is fed by a generated WAV file. It runs the mic check, then
   two full playthroughs (Marigold Lane and Soufflé or Die): every line recorded and scored, the premiere,
   the results card, and the saved best grade.
@@ -139,6 +221,44 @@ It takes about eight minutes. `PHASES=C,D node dub-booth/tests/smoke.js` runs ju
     close its mouth halfway through.
 
 It fails on any page error, console error, missing scene file or scene warning.
+
+The clip code has its own tests (no network needed; YouTube and TikTok are replaced by stand-ins that speak their
+players' protocols):
+
+```sh
+node dub-booth/tests/clip-unit.js        # link recognition, .srt / .vtt parsing (and its speed on hostile files), lines from subtitles
+node dub-booth/tests/clip-providers.js   # the file, YouTube and TikTok players behind the common interface (incl. play() cancelled by pause())
+node dub-booth/tests/clip.js             # end to end: Your Clip and Famous scenes, about four minutes
+SHOTS_DIR=/some/dir node dub-booth/tests/clip.js   # also save screenshots at 1280x800, 390x844, 844x390, 360x640
+```
+
+`tests/clip.js` also needs `ffmpeg` (it makes its test videos at run time: a white box sliding across a dark
+frame, so the frame on screen tells the clip time) and `python3` (a local web server for the YouTube / TikTok
+phases). `PHASES=A,C` runs just some phases; `REAL_YT=0` skips the optional real-network check. It checks:
+
+- **A, your own file, Babble mode, desktop, opened from the folder:** the shelf shows + Your Clip and the 16 Famous
+  scenes (each saying *Needs local server*, with no thumbnails requested); load a video, set the segment, import
+  `tests/fixtures/clip-scene.srt` (speakers, dash lines, tags and cues outside the segment), edit a line. In the booth the monitor shows the right frame, rehearse stays in sync
+  (frame and drift under 0.15 s), every line is recorded with Space, then Listen, the premiere (in Duck mode the
+  clip's sound is off under each line and back between them), the results, the saved best grade, and Save video
+  (a real WebM). Leaving removes the player. A WebM with no duration in the file still opens.
+- **B, your own file, mic mode, phone-sized touch screen:** a portrait clip is pillarboxed; lines are marked by
+  holding MARK LINE at known times (with an undo and a speaker toggle); every line is recorded with the fake
+  mic; premiere and results; after a reload the same file gets its lines back.
+- **C, YouTube (stand-in player API):** Famous thumbnails requested only once that section is reached, link forms
+  (Play gets the focus once a link loads), the Famous scene card, the player laid exactly under the preview, marking
+  with M, Esc pausing the preview without leaving, the scene ending 2 s after the last line when the segment's end
+  was never set, rehearse at full sound, takes muted, the premiere ducking the player while the scene clock follows
+  it (and the player holding at the segment's end during the outro), Save video hidden with the reason, the card
+  turning "Ready", and plain messages for a clip that can't be embedded (one card with Try again / Pick another
+  clip, no player left) and for a YouTube that can't be reached or never answers.
+- **D, TikTok (stand-in player page):** the player's startup, duration, Low explained as unavailable, marking,
+  muted takes, the premiere's mute ducking (the player holding at the segment's end during the outro), and
+  messages from other sites or frames ignored.
+- **E:** opened from the folder, a link or a Famous scene shows a short message and the panel with how to start
+  the local server.
+- **F:** no page or console errors in any phase, and leaving a clip leaves no player behind.
+- **G (needs internet, skipped without it):** the real YouTube player API loads one Famous scene.
 
 ## Adding a scene
 
@@ -191,5 +311,14 @@ Add a `<script>` tag for it in `index.html`, after `js/kit.js` and before `js/au
 - `js/kit.js`: canvas drawing kit for scenes.
 - `js/scenes/*.js`: the reels.
 - `js/audio.js` (`DB.audio`): Web Audio engine. Handles mic capture, babble voices, music, sfx and take playback.
-- `js/game.js` (`DB.game`, `DB.debug`): screens, takes, scoring, the premiere and video export.
+- `js/featured.js` (`DB.FEATURED`): the Famous scenes list (official, embeddable YouTube clips).
+- `js/clip/links.js`, `js/clip/subs.js`, `js/clip/providers.js` (`DB.clip`): link recognition, `.srt` / `.vtt`
+  parsing, and the three clip players (your file, YouTube, TikTok) behind one interface.
+- `js/clip/setup.js` (`DB.clipSetup`): the clip setup screen (segment, marking, subtitles, audio mode) and saving
+  each clip's setup.
+- `js/game.js` (`DB.game`, `DB.debug`): screens, takes, scoring, the premiere and video export, for cartoon reels
+  and clips alike.
+- `start.bat`, `serve.ps1`, `start.sh`: the local server launchers (for YouTube and TikTok clips).
 - `tests/smoke.js`: end-to-end smoke test (Playwright).
+- `tests/clip-unit.js`, `tests/clip-providers.js`, `tests/clip.js`, `tests/fixtures/`: tests for the clip code
+  (`fixtures/clip-scene.srt` is the subtitle file the end-to-end test imports).

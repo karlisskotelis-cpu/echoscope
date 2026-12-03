@@ -1,0 +1,52 @@
+WEBVTT - Sample with tricky bits
+Kind: captions
+Language: en
+
+NOTE This is a comment
+that spans two lines and mentions 00:00:01.000 --> 00:00:02.000
+
+STYLE
+::cue(.yellow) { color: yellow; }
+
+REGION
+id:fred
+width:40%
+
+intro
+00:01.000 --> 00:03.000 align:start position:10%
+<v Roger Bingham>We are in New York City
+<v Roger Bingham>and it&#39;s lovely.
+
+00:04.000 --> 00:06.000
+<v.loud Esme>It&#39;s a <c.yellow>blue</c> apple tree!</v>
+
+00:00:07.250 --> 00:00:09.000 line:0
+<b>NARRATOR:</b> Meanwhile&nbsp;&#x2014; far away&hellip;
+
+00:10.000 --> 00:12.000
+Mrs. Smith: Tea?
+
+00:13.000 --> 00:14.000
+<00:13.000>Karaoke <00:13.500><u>words</u>
+
+00:15.000 --> 00:15.200
+Too short to keep as a line.
+
+3
+00:16.000 --> 00:18.000
+Look: this is not a speaker.
+
+00:19.000 --> 00:20.000
+[Door slams] What was that?
+
+00:21.000 --> 00:23.000
+- I will go.
+- No, I will!
+- Fine.
+
+00:24.000 --> 00:25.000
+<i>  </i>
+
+00:26.000 --> 00:27.500
+Tom &amp; Jerry &lt;3 &unknown; 1 &lt; 2
+

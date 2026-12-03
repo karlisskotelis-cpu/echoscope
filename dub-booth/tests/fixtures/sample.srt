@@ -1,0 +1,41 @@
+﻿1
+00:00:01,000 --> 00:00:03,500
+<i>Hello there,</i>
+general Kenobi.
+
+2
+00:00:04,000 --> 00:00:05,200 X1:40 X2:600 Y1:20 Y2:50
+JOHN: I&apos;m &lt;not&gt; sure &amp; you know it.
+
+3
+00:00:06,000 --> 00:00:08,000
+- Are you coming?
+- Not today.
+
+4
+00:00:09.5 --> 00:00:10,100
+{\an8}[MARY] Up here!
+
+5
+00:00:12,000 --> 00:00:11,000
+Broken timing: ends before it starts.
+
+6
+00:00:13,000 --> 00:00:14,000
+
+
+7
+00:00:20,000 --> 00:00:30,500
+<font color="#ffff00">A very long speech that goes on and on and on.</font>
+
+8
+00:00:15,000 --> 00:00:16,500
+[laughs] Out of order cue.
+9
+00:00:17,000 --> 00:00:18,000
+<b>No blank line</b> before me &#8212; and &#x41;&#66;C.
+
+10
+0:19,000 --> 0:19,900
+Missing hours.
+

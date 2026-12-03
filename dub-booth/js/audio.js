@@ -1475,4 +1475,35 @@
     });
     return oc.startRendering().then(function (b) { return b.getChannelData(0); });
   };
+
+  /* --- clip media routing (clip-core) --- */
+  /* A local video clip's sound goes <video> -> MediaElementSource -> clip gain -> master, so it is mixed with the
+   * takes and recorded by the export tap. A media element can only get one source node ever: keep it per element. */
+  var mediaNodes = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+  /** Route a media element into the master bus. Returns its GainNode (the same one on repeat calls), or null. */
+  A.connectMedia = function (el) {
+    if (!ctx || !master || !el || !mediaNodes) return null;
+    var n = mediaNodes.get(el);
+    if (!n) {
+      var src;
+      try { src = ctx.createMediaElementSource(el); } catch (e) { return null; }
+      var g = ctx.createGain();
+      g.gain.value = 1;
+      src.connect(g);
+      n = { src: src, gain: g, on: false };
+      mediaNodes.set(el, n);
+    }
+    if (!n.on) {
+      try { n.gain.connect(master); n.on = true; } catch (e2) { /* */ }
+    }
+    try { el.muted = false; } catch (e3) { /* */ }
+    return n.gain;
+  };
+  /** Take a media element back off the master bus (its source node stays cached; the element is silent after). */
+  A.disconnectMedia = function (el) {
+    var n = el && mediaNodes ? mediaNodes.get(el) : null;
+    if (!n || !n.on) return;
+    try { n.gain.disconnect(); } catch (e) { /* */ }
+    n.on = false;
+  };
 })();

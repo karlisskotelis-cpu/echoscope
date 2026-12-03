@@ -48,6 +48,7 @@
       syncMs: U.clamp(Math.round(num(s.syncMs, 0)), -200, 200),
       volume: U.clamp(num(s.volume, 0.8), 0, 1),
       ticks: s.ticks !== false,
+      hearOriginal: s.hearOriginal === true, // clips: hear the clip's own sound during takes (headphones only)
     };
   })();
   function saveSettings() { U.store.set('dubbooth.settings', settings); }
@@ -69,8 +70,10 @@
     exporting: null,  // video export runtime
     lastResult: null,
     micReady: false,
+    cue: null,        // clip scenes: pending seek+play before a transport starts (phase 'cueing')
   };
   var sessions = {};
+  var clipScenes = {}; // clip scene objects by id (they are not in DB.scenes)
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -93,7 +96,8 @@
   /* screens                                                             */
   /* ------------------------------------------------------------------ */
 
-  var CRUMBS = { title: '', mic: 'Mic check', reels: 'Reel shelf', booth: '', premiere: 'Premiere' };
+  var CRUMBS = { title: '', mic: 'Mic check', reels: 'Reel shelf', booth: '', premiere: 'Premiere', clip: 'Your Clip' };
+  var CS = function () { return DB.clipSetup || null; };
 
   function show(name) {
     var from = S.screen;
@@ -101,6 +105,8 @@
     if (from === 'booth') stopBooth();
     if (from === 'premiere') stopPremiere(true);
     if (from === 'mic') micCheck.active = false;
+    if (from === 'clip' && CS()) CS().leave();
+    if (name === 'reels' || name === 'title') leaveClip();
     S.screen = name;
     var list = document.querySelectorAll('.screen');
     for (var i = 0; i < list.length; i++) list[i].classList.toggle('is-active', list[i].getAttribute('data-screen') === name);
@@ -110,9 +116,22 @@
     window.scrollTo(0, 0);
     if (name === 'reels') refreshShelf();
     if (name === 'booth') updateBooth();
+    placeEmbed(); // no frame with the clip player over the wrong screen
   }
   G.show = show;
+  G.screen = function () { return S.screen; };
 
+  /** Leaving a clip (back to the shelf): its player is destroyed and blob URLs revoked. */
+  function leaveClip() {
+    if (S.scene && S.scene.video) {
+      clipPause();
+      S.T = null;
+      S.cue = null;
+      if (S.phase !== 'idle') S.phase = 'idle';
+      S.scene = null;
+    }
+    if (CS()) CS().release();
+  }
   function updateCrumb() {
     var c = $('crumb');
     if (S.screen === 'booth' && S.scene) {
@@ -368,8 +387,11 @@
     c2d.setTransform(1, 0, 0, 1, 0, 0);
     c2d.globalAlpha = 1;
     c2d.globalCompositeOperation = 'source-over';
-    c2d.fillStyle = '#0b0a10';
-    c2d.fillRect(0, 0, cw, ch);
+    if (isEmbedScene(sc)) c2d.clearRect(0, 0, cw, ch); // the embedded player shows through from underneath
+    else {
+      c2d.fillStyle = '#0b0a10';
+      c2d.fillRect(0, 0, cw, ch);
+    }
     c2d.setTransform(cw / DB.W, 0, 0, ch / DB.H, 0, 0);
     c2d.save();
     try {
@@ -404,11 +426,18 @@
 
   var planCache = {};
   function planFor(sc) {
-    if (!planCache[sc.id]) {
-      planCache[sc.id] = sc.lines.map(function (L, i) { return A.guidePlan(L.text, L.start, L.end, U.hash(sc.id + ':plan:' + i)); });
+    var key = sc.id + (sc.video ? '|' + clipSig(sc) + '|' + sc.lines.map(function (L) { return L.text; }).join('|') : '');
+    if (!planCache[key]) {
+      planCache[key] = sc.lines.map(function (L, i) { return A.guidePlan(L.text, L.start, L.end, U.hash(sc.id + ':plan:' + i)); });
     }
-    return planCache[sc.id];
+    return planCache[key];
   }
+  /** Timing signature of a clip scene: takes recorded for one timing don't carry over to another. */
+  function clipSig(sc) {
+    return sc.video.offset.toFixed(2) + ':' + sc.lines.map(function (L) { return L.who + '@' + L.start.toFixed(2) + '-' + L.end.toFixed(2); }).join(',');
+  }
+  /** A scene by id: a registered reel, or a clip scene opened this session. */
+  function sceneById(id) { return DB.getScene(id) || clipScenes[id] || null; }
 
   function bestFor(id) {
     var b = U.store.get('dubbooth.best.' + id, null);
@@ -464,11 +493,175 @@
       item.appendChild(b);
       shelf.appendChild(item);
     });
+    if (DB.clipSetup) shelf.appendChild(yourClipCard());
+    buildFamous();
   }
+
+  /** "+ Your Clip": a film can with a plus. Opens the clip setup screen. */
+  function yourClipCard() {
+    var item = el('div', 'reel-item');
+    item.setAttribute('role', 'listitem');
+    var b = el('button', 'reel-card yc-card');
+    b.type = 'button';
+    b.id = 'yourClipCard';
+    var shell = el('span', 'reel-shell');
+    var win = el('span', 'reel-window yc-window');
+    var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), u = document.createElementNS(ns, 'use');
+    svg.setAttribute('class', 'yc-can');
+    svg.setAttribute('viewBox', '0 0 160 120');
+    svg.setAttribute('aria-hidden', 'true');
+    u.setAttribute('href', '#i-filmcan');
+    svg.appendChild(u);
+    win.appendChild(svg);
+    win.appendChild(el('span', 'reel-genre', 'Real clips'));
+    shell.appendChild(win);
+    var label = el('span', 'reel-label');
+    label.appendChild(el('span', 'reel-title', '+ Your Clip'));
+    label.appendChild(el('span', 'reel-blurb', 'Dub a scene from any video: a file on your device, or a YouTube or TikTok link.'));
+    label.appendChild(el('span', 'reel-meta', touchUI ? 'Video files stay on your device' : 'Or drop a video file on the shelf'));
+    shell.appendChild(label);
+    b.appendChild(shell);
+    b.addEventListener('click', function () { A.click(); DB.clipSetup.open(); });
+    item.appendChild(b);
+    return item;
+  }
+
+  var ONLINE = /^https?:$/.test(location.protocol);
+  /**
+   * Famous scene thumbnails (i.ytimg.com) are requested only once the Famous scenes section is on screen (or a
+   * card is focused / hovered, or the player jumps there), and only when the game runs from a server.
+   */
+  var thumbs = { on: false, io: null };
+  function loadThumbs() {
+    if (!ONLINE) return;
+    thumbs.on = true;
+    if (thumbs.io) { try { thumbs.io.disconnect(); } catch (e) { /* */ } thumbs.io = null; }
+    var imgs = document.querySelectorAll('.fs-thumb[data-src]');
+    for (var i = 0; i < imgs.length; i++) { imgs[i].src = imgs[i].getAttribute('data-src'); imgs[i].removeAttribute('data-src'); }
+  }
+  function watchThumbs(sec) {
+    if (!ONLINE || thumbs.on || thumbs.io) return;
+    if (typeof window.IntersectionObserver === 'function') {
+      thumbs.io = new IntersectionObserver(function (entries) {
+        for (var i = 0; i < entries.length; i++) if (entries[i].isIntersecting && entries[i].intersectionRatio > 0) { loadThumbs(); return; }
+      }, { rootMargin: '0px', threshold: [0.001, 0.01] });
+      thumbs.io.observe(sec);
+    } else {
+      var check = function () {
+        if (thumbs.on) { window.removeEventListener('scroll', check); return; }
+        var r = sec.getBoundingClientRect();
+        if (S.screen === 'reels' && sec.offsetParent && r.top < (window.innerHeight || 0) && r.bottom > 0) { window.removeEventListener('scroll', check); loadThumbs(); }
+      };
+      window.addEventListener('scroll', check, { passive: true });
+    }
+  }
+  /** Famous scenes: official YouTube clips (DB.FEATURED). */
+  function buildFamous() {
+    var box = $('famousShelf'), sec = $('famous');
+    if (!box || !sec) return;
+    box.textContent = '';
+    var list = (DB.FEATURED || []).filter(function (f) { return f && typeof f.id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(f.id); });
+    sec.hidden = !list.length || !DB.clipSetup || !DB.clip;
+    $('famousLocal').hidden = ONLINE;
+    if ($('shelfJump')) $('shelfJump').hidden = !DB.clipSetup || !DB.clip;
+    if ($('jumpFamous')) $('jumpFamous').hidden = sec.hidden;
+    watchThumbs(sec);
+    list.forEach(function (f) {
+      var item = el('div', 'reel-item');
+      item.setAttribute('role', 'listitem');
+      var b = el('button', 'reel-card fs-card');
+      b.type = 'button';
+      b.setAttribute('data-yt', f.id);
+      var shell = el('span', 'reel-shell');
+      var win = el('span', 'reel-window fs-window');
+      var fb = el('span', 'fs-fallback');
+      fb.appendChild(el('b', null, f.source || f.title));
+      fb.appendChild(el('span', null, 'via YouTube'));
+      win.appendChild(fb);
+      if (ONLINE && !thumbErr[f.id]) {
+        var img = el('img', 'fs-thumb');
+        img.alt = '';
+        img.decoding = 'async';
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        img.addEventListener('load', function () { win.classList.add('has-thumb'); });
+        img.addEventListener('error', function () { thumbErr[f.id] = true; img.remove(); });
+        var src = 'https://i.ytimg.com/vi/' + f.id + '/mqdefault.jpg';
+        if (thumbs.on) img.src = src; else img.setAttribute('data-src', src);
+        win.appendChild(img);
+      }
+      win.appendChild(el('span', 'reel-genre', f.kind === 'tv' ? 'TV' : f.kind === 'cartoon' ? 'Cartoon' : 'Movie'));
+      if (f.vertical) win.appendChild(el('span', 'fs-vert', '9:16'));
+      shell.appendChild(win);
+      var label = el('span', 'reel-label');
+      label.appendChild(el('span', 'reel-title', f.title));
+      label.appendChild(el('span', 'reel-blurb', f.source || ''));
+      var meta = el('span', 'reel-meta fs-meta');
+      meta.appendChild(el('span', 'fs-chan', f.channel || ''));
+      meta.appendChild(el('span', 'fs-via', 'via YouTube'));
+      label.appendChild(meta);
+      var badge = el('span', 'fs-badge');
+      label.appendChild(badge);
+      shell.appendChild(label);
+      var best = el('span', 'reel-best');
+      shell.appendChild(best);
+      b.appendChild(shell);
+      b._f = f; b._badge = badge; b._best = best;
+      b.addEventListener('click', function () { A.click(); DB.clipSetup.openFeatured(f); });
+      b.addEventListener('focus', loadThumbs);
+      b.addEventListener('pointerenter', loadThumbs);
+      item.appendChild(b);
+      box.appendChild(item);
+    });
+  }
+
+  function refreshFamous() {
+    var cards = document.querySelectorAll('.fs-card');
+    for (var i = 0; i < cards.length; i++) {
+      var b = cards[i], f = b._f;
+      if (!f) continue;
+      var ready = DB.clipSetup.hasSaved('yt:' + f.id);
+      b._badge.textContent = '';
+      b.classList.toggle('is-locked', !ONLINE);
+      if (!ONLINE) {
+        // opened from the folder: YouTube's player can't run here, so no card can be dubbed yet
+        b._badge.className = 'fs-badge is-locked';
+        var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), u = document.createElementNS(ns, 'use');
+        svg.setAttribute('class', 'i');
+        svg.setAttribute('aria-hidden', 'true');
+        u.setAttribute('href', '#i-lock');
+        svg.appendChild(u);
+        b._badge.appendChild(svg);
+        b._badge.appendChild(document.createTextNode('Needs local server'));
+      } else {
+        b._badge.className = 'fs-badge ' + (ready ? 'is-ready' : 'is-todo');
+        b._badge.textContent = ready ? 'Ready' : 'Mark lines first (1 min)';
+      }
+      var best = bestFor('clip:yt:' + f.id);
+      b._best.hidden = !best;
+      b._best.className = 'reel-best' + (best ? ' g-' + best.grade : '');
+      b._best.textContent = best ? best.grade : '';
+      b._best.title = best ? 'Best: ' + best.grade + ' (' + best.score + ')' : '';
+      b.setAttribute('aria-label', f.title + ', ' + (f.source || '') + ', via YouTube. ' +
+        (!ONLINE ? 'Needs the local server' : ready ? 'Lines ready' : 'Mark its lines first') + (best ? '. Best grade ' + best.grade : ''));
+    }
+  }
+
+  /** Jump to the Famous scenes section of the shelf. */
+  G.showFamous = function () {
+    show('reels');
+    loadThumbs();
+    requestAnimationFrame(function () {
+      var sec = $('famous'), first = document.querySelector('.fs-card');
+      if (sec && !sec.hidden) sec.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
+      if (first) first.focus({ preventScroll: true });
+    });
+  };
 
   function refreshShelf() {
     var cards = document.querySelectorAll('.reel');
-    if (cards.length !== DB.scenes.length) { buildShelf(); cards = document.querySelectorAll('.reel'); }
+    if (cards.length !== DB.scenes.length || (DB.clipSetup && !$('yourClipCard'))) { buildShelf(); cards = document.querySelectorAll('.reel'); }
+    if (DB.clipSetup) refreshFamous();
     requestAnimationFrame(function () {
       for (var i = 0; i < cards.length; i++) {
         var b = cards[i], sc = b._sc;
@@ -521,8 +714,10 @@
   }
 
   function openScene(id) {
-    var sc = DB.getScene(id);
+    var sc = typeof id === 'object' && id ? id : DB.getScene(id);
     if (!sc) { toast("That reel couldn't be found."); return; }
+    if (sc.video) { openClipScene(sc); return; }
+    if (S.scene && S.scene.video && S.scene !== sc) leaveClip();
     ensureAudio();
     // nothing from a previous reel (a take, a Listen, a pending mic request) may outlive the switch
     if (S.screen === 'booth') stopBooth();
@@ -532,7 +727,7 @@
       stopFx();
     }
     S.scene = sc;
-    S.sess = sessions[id] || (sessions[id] = { takes: sc.lines.map(function () { return null; }), attempts: sc.lines.map(function () { return 0; }) });
+    S.sess = sessions[sc.id] || (sessions[sc.id] = { takes: sc.lines.map(function () { return null; }), attempts: sc.lines.map(function () { return 0; }) });
     S.plans = planFor(sc);
     S.words = sc.lines.map(function (L, i) { return wordRanges(L, S.plans[i]); });
     var miss = firstMissing();
@@ -550,6 +745,49 @@
     $('monitor').focus({ preventScroll: true });
   }
   G.openScene = openScene;
+
+  /**
+   * Open a clip scene (built by js/clip/setup.js; not registered in DB.scenes). Takes from an earlier visit
+   * of the same clip are kept if its timing hasn't changed.
+   */
+  function openClipScene(sc) {
+    if (!sc || !sc.video || !sc.video.provider || !Array.isArray(sc.lines)) return;
+    ensureAudio();
+    if (S.screen === 'booth') stopBooth();
+    else {
+      if (S.rec) cancelTake(true);
+      S.arming = null;
+      stopFx();
+    }
+    S.cue = null;
+    var sig = clipSig(sc), old = sessions[sc.id];
+    if (old && old.sig !== sig) delete sessions[sc.id];
+    sessions[sc.id] = sessions[sc.id] || { sig: sig, takes: sc.lines.map(function () { return null; }), attempts: sc.lines.map(function () { return 0; }) };
+    sc.cast = sc.cast || {};
+    sc.sfx = [];
+    sc.music = null;
+    clipScenes[sc.id] = sc;
+    S.lastResult = null;
+    S.scene = sc;
+    S.sess = sessions[sc.id];
+    S.plans = planFor(sc);
+    S.words = sc.lines.map(function (L, i) { return wordRanges(L, S.plans[i]); });
+    var miss = firstMissing();
+    S.lineIndex = miss >= 0 ? miss : 0;
+    S.phase = 'idle';
+    S.T = null;
+    buildLineList();
+    playRow = -1;
+    hideStamp();
+    subCache.key = '';
+    show('booth');
+    updateCrumb();
+    updateBooth();
+    lockSubtitleHeight();
+    clipStill();
+    $('monitor').focus({ preventScroll: true });
+  }
+  G.openClipScene = openClipScene;
 
   function firstMissing() {
     if (!S.scene) return -1;
@@ -571,7 +809,7 @@
       var who = el('span', 'ln-who', speakerName(sc, L).toUpperCase());
       who.style.color = K.shade(speakerColor(sc, L), -0.42);
       body.appendChild(who);
-      body.appendChild(el('span', 'ln-text', L.text));
+      body.appendChild(el('span', 'ln-text' + (L.blank ? ' is-blank' : ''), L.text));
       b.appendChild(body);
       var chip = el('span', 'chip-score', '');
       b.appendChild(chip);
@@ -589,12 +827,13 @@
 
   function selectLine(i) {
     if (!S.scene || i < 0 || i >= S.scene.lines.length) return;
-    if (S.phase === 'rehearse' || S.phase === 'listen') stopBooth();
+    if (S.phase === 'rehearse' || S.phase === 'listen' || S.phase === 'cueing') stopBooth();
     if (S.phase !== 'idle') return;
     S.lineIndex = i;
     hideStamp();
     updateBooth();
     revealLine(i);
+    clipStill();
   }
   G.selectLine = selectLine;
 
@@ -651,10 +890,11 @@
     var sc = S.scene;
     if (!sc) return;
     var n = sc.lines.length, i = S.lineIndex, take = S.sess.takes[i], ph = S.phase;
-    var idle = ph === 'idle', busy = ph === 'take' || ph === 'analysing' || ph === 'arming';
+    var idle = ph === 'idle', cueing = ph === 'cueing', cueKind = cueing && S.cue ? S.cue.kind : '';
+    var busy = ph === 'take' || ph === 'analysing' || ph === 'arming' || cueKind === 'take';
     $('app').classList.toggle('is-recording', ph === 'take');
 
-    if (ph === 'rehearse') setBtn('btnRehearse', 'Stop', 'stop', 'Esc', { active: true });
+    if (ph === 'rehearse' || cueKind === 'rehearse') setBtn('btnRehearse', 'Stop', 'stop', 'Esc', { active: true });
     else setBtn('btnRehearse', 'Rehearse', 'play', 'P', { disabled: !idle });
 
     // a silent (or badly off) take is a cue to retake it, not to move on
@@ -662,7 +902,7 @@
     if (busy) setBtn('btnRecord', 'Cancel', 'stop', 'Esc', { active: true });
     else setBtn('btnRecord', take ? 'Retake' : 'Record', take ? 'retake' : 'rec', !take || dead ? 'Enter' : 'R', { disabled: !idle || !n, hint: idle && (!take || weak) });
 
-    if (ph === 'listen') setBtn('btnListen', 'Stop', 'stop', 'Esc', { active: true });
+    if (ph === 'listen' || cueKind === 'listen') setBtn('btnListen', 'Stop', 'stop', 'Esc', { active: true });
     else setBtn('btnListen', 'Listen', 'listen', 'L', { disabled: !idle || !take });
 
     var hasNext = i < n - 1, done = allDone();
@@ -674,6 +914,9 @@
     pb.disabled = !(idle && done);
     pb.classList.toggle('is-ready', idle && done);
     $('btnBackReels').disabled = ph === 'take' || ph === 'analysing';
+    var eb = $('btnEditLines');
+    eb.hidden = !sc.video;
+    eb.disabled = ph === 'take' || ph === 'analysing';
 
     var count = 0, silent = 0;
     S.sess.takes.forEach(function (tk) { if (tk) { count++; if (tk.dead) silent++; } });
@@ -692,7 +935,7 @@
       var tk = S.sess.takes[r];
       row.classList.toggle('is-current', r === i);
       row.classList.toggle('has-take', !!tk);
-      row._btn.disabled = !idle && !(ph === 'rehearse' || ph === 'listen');
+      row._btn.disabled = !idle && !(ph === 'rehearse' || ph === 'listen' || (cueing && !busy));
       row._btn.setAttribute('aria-current', r === i ? 'true' : 'false');
       if (tk) {
         var st = stampFor(tk.score, tk.dead);
@@ -715,7 +958,13 @@
 
   function transportTime() {
     var T = S.T;
-    return T ? T.from + (A.clock(T.clock) - T.c0) : 0;
+    if (!T) return 0;
+    var t = T.from + (A.clock(T.clock) - T.c0);
+    if (T.mono) { // clips played by an embedded player: the scene clock never runs backwards
+      if (T.last != null && t < T.last && T.last - t < 1.5) t = T.last;
+      T.last = t;
+    }
+    return t;
   }
 
   /** Stop rehearse/listen/take (or a pending mic request) in the booth and go idle.
@@ -724,13 +973,183 @@
     if (S.guide) { S.guide.stop(); S.guide = null; }
     if (S.rec) cancelTake(true);
     S.arming = null; // a late mic answer is ignored
+    S.cue = null;    // a clip still cueing up is dropped
     if (A.ready()) { A.stopMusic(); A.stopTakes(); }
     if (keepFx !== true) stopFx();
     if (A.talking) talkUp();
+    var wasClip = !!(S.T && S.T.clip);
     S.T = null;
     if (S.phase !== 'premiere') S.phase = 'idle';
     setCountdown('');
     updateBooth();
+    if (S.scene && S.scene.video && S.screen === 'booth') { if (wasClip || S.phase === 'idle') clipStill(); }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* clip scenes: the clip player follows the transport                   */
+  /* ------------------------------------------------------------------ */
+
+  function clipV() { return S.scene && S.scene.video && S.scene.video.provider ? S.scene.video : null; }
+  function isEmbedScene(sc) { return !!(sc && sc.video && sc.video.provider && sc.video.provider.kind !== 'file'); }
+
+  function clipPause() {
+    var v = clipV();
+    if (!v) return;
+    try { v.provider.pause(); } catch (e) { /* */ }
+    try { v.provider.setRate(1); } catch (e) { /* */ }
+  }
+  /** Nothing (a cue, a booth transport or a premiere) owns the clip player right now. */
+  function clipUnowned() { return !S.cue && !(S.T && S.T.clip) && !(S.prem && S.prem.clip); }
+
+  /** Idle booth: show the clip's frame at the selected line (paused). */
+  function clipStill() {
+    var v = clipV();
+    if (!v || S.phase !== 'idle' || S.screen !== 'booth') return;
+    var L = S.scene.lines[S.lineIndex];
+    var t = L ? Math.min(S.scene.duration, L.start + 0.12) : 0;
+    clipPause();
+    try { Promise.resolve(v.provider.seek(v.offset + t)).catch(function () {}); } catch (e) { /* */ }
+  }
+
+  function timeout(p, ms, msg) {
+    return new Promise(function (res, rej) {
+      var tm = setTimeout(function () { var e = new Error(msg); e.code = 'timeout'; rej(e); }, ms);
+      Promise.resolve(p).then(function (v) { clearTimeout(tm); res(v); }, function (e) { clearTimeout(tm); rej(e); });
+    });
+  }
+
+  /**
+   * Seek the clip to scene time fromT, start it, and once it is really playing call then(sceneTimeNow).
+   * Phase 'cueing' meanwhile (Esc / Stop cancels). kind: 'rehearse' | 'take' | 'listen'.
+   */
+  function clipCue(kind, fromT, level, then) {
+    var v = clipV(), sc = S.scene;
+    var tok = S.cue = { kind: kind, sc: sc };
+    S.phase = 'cueing';
+    hideStamp();
+    updateBooth();
+    var p = v.provider;
+    clipPause();
+    clipLevel(level, true);
+    var start = Math.max(0, fromT);
+    timeout(p.seek(v.offset + start), 5000, 'The clip took too long to get ready. Try again.')
+      .catch(function (e) { if (e && e.code === 'timeout') throw e; })
+      .then(function () {
+        if (S.cue !== tok) throw null;
+        return timeout(p.play(), 9000, 'The clip is taking too long to start. Check your connection, then try again.');
+      })
+      .then(function () {
+        // cancelled meanwhile (cancelling already paused it): never pause a newer playback that owns the player
+        if (S.cue !== tok) { if (S.scene === sc && clipUnowned()) clipPause(); return; }
+        S.cue = null;
+        var tv = +p.time() - v.offset;
+        then(isFinite(tv) ? Math.max(0, tv) : start);
+      })
+      .catch(function (e) {
+        if (S.cue !== tok) return; // cancelled meanwhile (an embed's play() then rejects with 'cancelled')
+        S.cue = null;
+        clipPause();
+        if (S.phase === 'cueing') S.phase = 'idle';
+        updateBooth();
+        clipStill();
+        toast((e && e.message) || "The clip didn't start playing. Press the button again.", { kind: 'warn' });
+      });
+  }
+
+  function cancelCue(silent) {
+    if (!S.cue) return;
+    S.cue = null;
+    if (S.phase === 'cueing') S.phase = 'idle';
+    clipPause();
+    updateBooth();
+    clipStill();
+    if (!silent) toast('Stopped.');
+  }
+
+  /** Set the clip's own sound (0..1). Embeds with a volume get the master volume applied too. */
+  var clipLvl = { v: -1 };
+  function clipLevel(level, force) {
+    var v = clipV();
+    if (!v) return;
+    level = U.clamp(level);
+    var p = v.provider;
+    var out = p.kind !== 'file' && p.audioControl !== 'mute' ? level * settings.volume : level;
+    if (!force && Math.abs(out - clipLvl.v) < 0.004 && clipLvl.p === p) return;
+    clipLvl.v = out;
+    clipLvl.p = p;
+    clipLvl.level = level;
+    try { p.setAudio(out); } catch (e) { /* */ }
+  }
+  /** Full-volume level for a clip player: embeds that take a volume follow the master volume (files go through the mix). */
+  G.clipFull = function (p) {
+    return p && p.kind !== 'file' && p.audioControl !== 'mute' ? U.clamp(settings.volume) : 1;
+  };
+
+  /** Original-audio level at scene time t for Listen / Premiere, by the clip's audio mode. */
+  function modeLevel(sc, t) {
+    var v = sc.video, mode = v.audioMode;
+    if (mode === 'low' && v.provider.audioControl === 'mute') mode = 'duck';
+    if (mode === 'full') return 1;
+    if (mode === 'off') return 0;
+    if (mode === 'low') return 0.15;
+    // duck: silent inside [start - 0.15, end + 0.15] of every line, 80 ms ramps
+    var g = 1, R = 0.08, P = 0.15;
+    for (var i = 0; i < sc.lines.length; i++) {
+      var a = sc.lines[i].start - P, b = sc.lines[i].end + P;
+      if (t >= a && t <= b) return 0;
+      if (t < a && t > a - R) g = Math.min(g, (a - t) / R);
+      else if (t > b && t < b + R) g = Math.min(g, (t - b) / R);
+    }
+    return g;
+  }
+
+  /** Level for the current transport kind at scene time t. */
+  function clipLevelFor(kind, sc, t) {
+    if (t >= sc.duration) return 0; // never the original sound past the segment (it may hold the next line)
+    if (kind === 'rehearse') return 1;
+    if (kind === 'take') return settings.hearOriginal ? 0.6 : 0;
+    if (kind === 'listen' || kind === 'premiere') return modeLevel(sc, t);
+    return 0;
+  }
+
+  /**
+   * Each frame while a clip transport runs. Files follow the audio clock (playbackRate nudges, a hard seek
+   * if far off); embeds lead (the audio clock is re-anchored gently towards the player, never backwards).
+   */
+  function clipSync(T) {
+    var v = clipV();
+    if (!v || !T || !T.clip || T.clipLive !== true) return;
+    var p = v.provider, ta = T.from + (A.clock(T.clock) - T.c0);
+    if (ta < T.from - 0.001) return; // a take's recording hasn't started yet
+    var end = T.clipEnd != null ? T.clipEnd : Infinity;
+    if (ta >= end) {
+      if (!T.clipStopped) { T.clipStopped = true; clipPause(); }
+      return;
+    }
+    if (v.clipDuration && v.offset + ta >= v.clipDuration - 0.08) return; // the clip itself has ended
+    var tv = +p.time() - v.offset;
+    if (!isFinite(tv)) return;
+    var drift = tv - ta;
+    T.drift = drift;
+    if (p.kind === 'file') {
+      var now = performance.now();
+      if (Math.abs(drift) > 0.4) {
+        if (!T.lastSeek || now - T.lastSeek > 1500) {
+          T.lastSeek = now;
+          try { p.setRate(1); p.seek(v.offset + ta + 0.06); } catch (e) { /* */ }
+        }
+      } else if (Math.abs(drift) > 0.12) {
+        try { p.setRate(U.clamp(1 - drift * 0.3, 0.97, 1.03)); } catch (e) { /* */ }
+        T.nudging = true;
+      } else if (T.nudging && Math.abs(drift) < 0.03) {
+        try { p.setRate(1); } catch (e) { /* */ }
+        T.nudging = false;
+      }
+    } else if (p.playing()) {
+      // embeds: scene time follows the player
+      if (Math.abs(drift) > 1.2) T.c0 -= drift;
+      else T.c0 -= drift * 0.12;
+    }
   }
 
   /** Stop the sfx a Listen scheduled (they may still be pending or ringing). */
@@ -740,12 +1159,25 @@
   }
 
   function rehearse() {
-    if (S.phase === 'rehearse') { stopBooth(); return; }
+    if (S.phase === 'rehearse' || (S.phase === 'cueing' && S.cue && S.cue.kind === 'rehearse')) { stopBooth(); return; }
     if (S.phase !== 'idle' || !S.scene) return;
     if (!ensureAudio()) { toast(MSG.noaudio); return; }
     hideStamp();
     stopFx();
-    var sc = S.scene, c0 = A.now() + 0.12;
+    var sc = S.scene;
+    if (sc.video) {
+      // the clip with its own sound: the original actors are the guide
+      clipCue('rehearse', 0, 1, function (tp) {
+        S.phase = 'rehearse';
+        S.T = {
+          kind: 'rehearse', from: tp, to: sc.duration, c0: A.clock('play'), clock: 'play',
+          clip: true, clipLive: true, clipEnd: sc.duration, mono: isEmbedScene(sc), onEnd: function () { stopBooth(); },
+        };
+        updateBooth();
+      });
+      return;
+    }
+    var c0 = A.now() + 0.12;
     S.guide = A.scheduleGuide(sc, 0, c0);
     if (sc.music) A.startMusic(sc.music, 0, c0);
     S.phase = 'rehearse';
@@ -779,31 +1211,70 @@
     stopFx(); // no sfx during takes (mic bleed)
     hideStamp();
     hideToast(); // the player has acted on any take hint, and a toast must not sit over the TALK button
-    var from = L.start - PRE, to = L.end + POST;
-    var c0 = A.now() + 0.15, c1 = c0 + (to - from);
+    if (sc.video) {
+      // clip: cue the clip up (the pre-roll starts at 0 at the earliest: a shortened countdown), and once it
+      // plays, record on the audio clock from just ahead of where the clip is
+      clipCue('take', Math.max(0, L.start - PRE), settings.hearOriginal ? 0.6 : 0, function (tp) {
+        if (S.screen !== 'booth' || S.scene !== sc) { clipPause(); return; }
+        var c0 = A.now() + 0.12;
+        beginTake(i, tp + (c0 - A.clock('rec')), L.end + POST, c0);
+      });
+      revealStage();
+      return;
+    }
+    beginTake(i, L.start - PRE, L.end + POST, A.now() + 0.15);
+  }
+  G.record = record;
+
+  /** Start recording line i: scene time `from` is at ctx time c0, until scene time `to`. */
+  function beginTake(i, from, to, c0) {
+    var sc = S.scene, L = sc.lines[i];
+    var c1 = c0 + (to - from);
     var cast = sc.cast[L.who];
     var p = A.startTake(c0, c1, { mode: settings.mode, voice: cast && cast.voice, seed: U.hash(sc.id + ':take:' + i + ':' + Date.now()) });
     S.sess.attempts[i]++;
+    // the 3-2-1 ticks sit at fixed times before the cue; a shortened pre-roll (clips) skips the early ones
+    var ticks = [], tickAt = [];
+    if (!sc.video) ticks = [[0, false], [PRE / 3, false], [(2 * PRE) / 3, true]];
+    else {
+      for (var k = 0; k < 3; k++) {
+        var tt = L.start - PRE + (k * PRE) / 3 - from;
+        if (tt >= 0.05) ticks.push([tt, k === 2]);
+      }
+    }
+    ticks.forEach(function (x) { tickAt.push(x[0]); });
     var rec = {
       p: p, line: i, from: from, to: to, c0: c0, c1: c1, mode: settings.mode, attempt: S.sess.attempts[i],
       off: syncOff(settings.mode), thr: A.threshold(), ticks: settings.ticks, at: performance.now(), beeps: [],
+      tickAt: tickAt, clip: !!sc.video, shifts: [],
     };
     S.rec = rec;
-    if (settings.ticks) {
-      rec.beeps.push(A.beep(c0, false), A.beep(c0 + PRE / 3, false), A.beep(c0 + (2 * PRE) / 3, true));
-    }
+    if (settings.ticks) ticks.forEach(function (x) { rec.beeps.push(A.beep(c0 + x[0], x[1])); });
     S.phase = 'take';
     S.T = {
       kind: 'take', from: from, to: to, c0: c0, clock: 'rec', line: i,
-      onEnd: function () { if (S.rec === rec) { S.phase = 'analysing'; updateBooth(); } },
+      // the clip stops (its last frame holds) at the segment's end, even if the take's tail runs on
+      clip: !!sc.video, clipLive: !!sc.video, clipEnd: sc.video ? Math.min(to, sc.duration) : to, mono: isEmbedScene(sc),
+      onEnd: function () {
+        if (rec.clip) clipPause();
+        if (S.rec === rec) { S.phase = 'analysing'; updateBooth(); }
+      },
     };
     updateBooth();
-    revealStage();
+    if (!sc.video) revealStage();
     p.then(function (raw) {
       if (S.rec !== rec) return; // cancelled or superseded
       S.rec = null;
       S.T = null;
       setCountdown('');
+      if (rec.clip) {
+        clipPause();
+        // embedded players lead the scene clock: line the take up with what was on screen during the line
+        if (rec.shifts.length) {
+          var sh = rec.shifts.slice().sort(function (a, b) { return a - b; })[rec.shifts.length >> 1];
+          if (Math.abs(sh) < 2) rec.from += sh;
+        }
+      }
       if (!raw) { S.phase = 'idle'; updateBooth(); return; }
       if (raw.partial) {
         // part of the audio never arrived (e.g. the recorder was still starting up): don't score it
@@ -833,9 +1304,9 @@
       }
       var ae = document.activeElement;
       if (!ae || ae === document.body || $('controls').contains(ae)) $('monitor').focus({ preventScroll: true });
+      if (rec.clip) clipStill();
     });
   }
-  G.record = record;
 
   function cancelTake(silent) {
     var rec = S.rec;
@@ -852,13 +1323,28 @@
   }
 
   function listen() {
-    if (S.phase === 'listen') { stopBooth(); return; }
+    if (S.phase === 'listen' || (S.phase === 'cueing' && S.cue && S.cue.kind === 'listen')) { stopBooth(); return; }
     if (S.phase !== 'idle' || !S.scene) return;
     var i = S.lineIndex, sc = S.scene, take = S.sess.takes[i];
     if (!take) return;
     if (!ensureAudio()) return;
     hideStamp();
     var L = sc.lines[i];
+    if (sc.video) {
+      stopFx();
+      var f0 = Math.max(0, L.start - 0.9), to0 = L.end + 0.9;
+      clipCue('listen', f0, modeLevel(sc, f0), function (tp) {
+        var c0 = A.clock('play'), w = trimWindow(sc, i);
+        A.playTake(take, c0 + (w[0] - tp), w[0] - takeT0(take), w[1] - w[0], take.playGain);
+        S.phase = 'listen';
+        S.T = {
+          kind: 'listen', from: tp, to: Math.max(to0, tp + 0.5), c0: c0, clock: 'play', line: i, take: take,
+          clip: true, clipLive: true, clipEnd: Math.min(to0, sc.duration), mono: isEmbedScene(sc), onEnd: function () { stopBooth(true); },
+        };
+        updateBooth();
+      });
+      return;
+    }
     var from = Math.max(0, L.start - 0.9), to = Math.min(sc.duration, L.end + 0.9);
     var c0 = A.now() + 0.1;
     var w = trimWindow(sc, i);
@@ -905,6 +1391,7 @@
 
   function escBooth() {
     if (S.phase === 'arming') { cancelArming(); return; }
+    if (S.phase === 'cueing') { cancelCue(true); return; }
     if (S.phase === 'take' || S.phase === 'analysing') { cancelTake(); return; }
     if (S.phase === 'rehearse' || S.phase === 'listen') { stopBooth(); return; }
     if (S.phase === 'idle') show('reels');
@@ -973,7 +1460,7 @@
         for (var gi = 0; gi < gates.length; gi++) if (c >= gates[gi][0] && c < gates[gi][1]) { rawV[f] = 1; break; }
       }
     } else {
-      var ticks = ticksOn ? [0, PRE / 3, (2 * PRE) / 3] : [];
+      var ticks = ticksOn ? rec.tickAt || [0, PRE / 3, (2 * PRE) / 3] : [];
       for (f = 0; f < nf; f++) {
         var cc = (f + 0.5) * FRAME, masked = false;
         for (var k = 0; k < ticks.length; k++) if (cc >= ticks[k] - 0.02 && cc <= ticks[k] + 0.2) masked = true;
@@ -996,7 +1483,7 @@
     }
     var take = {
       line: rec.line, mode: mode, from: rec.from, attempt: rec.attempt, off: off, thr: thr, ticks: ticksOn,
-      samples: x, sampleRate: sr, frames: rms, voiced: sm, partial: !!raw.partial,
+      samples: x, sampleRate: sr, frames: rms, voiced: sm, partial: !!raw.partial, tickAt: rec.tickAt || null,
     };
     if (first < 0) {
       take.score = 0; take.dead = true; take.stamp = 'DEAD AIR';
@@ -1036,13 +1523,13 @@
   function rescoreTakes() {
     var off = syncOff('mic'), changed = false;
     Object.keys(sessions).forEach(function (id) {
-      var sc = DB.getScene(id), ss = sessions[id];
+      var sc = sceneById(id), ss = sessions[id];
       if (!sc) return;
       ss.takes.forEach(function (tk, i) {
         if (!tk || tk.mode !== 'mic' || tk.off === off || !sc.lines[i]) return;
         if (S.rec && S.rec.line === i && S.scene === sc) return;
         var raw = { samples: tk.samples, sampleRate: tk.sampleRate, gates: [], partial: tk.partial };
-        var rec = { line: i, mode: 'mic', from: tk.from, attempt: tk.attempt, off: off, thr: tk.thr, ticks: tk.ticks };
+        var rec = { line: i, mode: 'mic', from: tk.from, attempt: tk.attempt, off: off, thr: tk.thr, ticks: tk.ticks, tickAt: tk.tickAt || null };
         try {
           var nt = analyseTake(raw, sc.lines[i], rec);
           nt.buffer = tk.buffer; // reuse the decoded playback buffer
@@ -1093,6 +1580,7 @@
     var sc = S.scene;
     if (!sc) return;
     var T = S.T, t, kind = 'idle';
+    if (T && T.clip) clipSync(T);
     if (T) {
       t = transportTime();
       if (t >= T.to && !T.ended) { T.ended = true; if (T.onEnd) T.onEnd(); }
@@ -1105,11 +1593,20 @@
     T = S.T; // onEnd may have cleared it
     if (!T) kind = 'idle';
 
+    if (sc.video) {
+      // the clip's own sound for this kind of playback (ducking is evaluated every frame)
+      if (T && T.clip && T.clipLive) clipLevel(clipLevelFor(kind, sc, t));
+      if (kind === 'take' && S.rec && S.rec.clip && T.mono) {
+        var Lr = sc.lines[T.line];
+        if (Lr && t > Lr.start - 0.3 && t < Lr.end + 0.3) S.rec.shifts.push(S.rec.c0 - T.c0);
+      }
+    }
+
     // monitor
     var cv = $('monCv');
     monCtx = fitCanvas(cv);
     var modeName = kind === 'idle' ? 'preview' : kind === 'listen' ? 'premiere' : kind;
-    var st = sceneState(sc, t, modeName, function (mouth, li) {
+    var st = sceneState(sc, t, modeName, sc.video ? null : function (mouth, li) {
       if (kind === 'rehearse') {
         if (li >= 0) mouth[sc.lines[li].who] = A.planMouth(S.plans[li], t);
       } else if (kind === 'take') {
@@ -1140,7 +1637,7 @@
     if (tl.getAttribute('data-k') !== tally) {
       tl.setAttribute('data-k', tally);
       tl.className = 'tally' + (tally ? ' is-' + tally : '');
-      $('tallyText').textContent = tally === 'rec' ? 'REC' : tally === 'play' ? (kind === 'listen' ? 'PLAY' : 'GUIDE') : 'STBY';
+      $('tallyText').textContent = tally === 'rec' ? 'REC' : tally === 'play' ? (kind === 'listen' || sc.video ? 'PLAY' : 'GUIDE') : 'STBY';
     }
     if (kind === 'take') {
       var L = sc.lines[T.line];
@@ -1148,7 +1645,7 @@
       else if (t < L.start + 0.45) setCountdown('GO');
       else setCountdown('');
     } else setCountdown('');
-    $('busy').hidden = S.phase !== 'analysing' && S.phase !== 'arming';
+    $('busy').hidden = S.phase !== 'analysing' && S.phase !== 'arming' && S.phase !== 'cueing';
 
     updateSubtitle(sc, t, kind);
     drawTape(sc, t, kind);
@@ -1423,22 +1920,31 @@
     A.setVolume(settings.volume); // undo any export fade-out
     var c0 = A.now() + 0.25, sc0 = c0 + INTRO;
     var srcs = A.sting(c0 + 0.2) || [];
-    if (sc.music) A.startMusic(sc.music, 0, sc0);
-    (sc.sfx || []).forEach(function (fx) { var s = A.sfx(fx.type, sc0 + fx.t); if (s) srcs.push(s); });
-    var takes = S.sess.takes.slice(), ducks = [];
-    sc.lines.forEach(function (L, i) {
-      var tk = takes[i];
-      if (!tk) return;
-      var w = trimWindow(sc, i);
-      A.playTake(tk, sc0 + w[0], w[0] - takeT0(tk), w[1] - w[0], tk.playGain);
-      ducks.push([sc0 + w[0], sc0 + w[1]]);
-    });
-    // One duck per run of lines: back-to-back lines share a duck, otherwise line i's restore would
-    // land after line i+1's duck and the music would come back up under line i+1.
-    if (sc.music) mergeDucks(ducks, 0.6).forEach(function (d) { A.duckMusic(d[0], d[1]); });
-    S.prem = { c0: c0, sc0: sc0, endFx: false, srcs: srcs, takes: takes, export: !!opts.export };
+    var takes = S.sess.takes.slice(), clip = null;
+    if (sc.video) {
+      // clip: cue it up during the title card; takes are scheduled just ahead of their lines once it plays
+      var v = sc.video;
+      clipPause();
+      clipLevel(0, true);
+      clip = { state: 'intro', sched: [], seekP: Promise.resolve().then(function () { return v.provider.seek(v.offset); }).catch(function () {}) };
+    } else {
+      if (sc.music) A.startMusic(sc.music, 0, sc0);
+      (sc.sfx || []).forEach(function (fx) { var s = A.sfx(fx.type, sc0 + fx.t); if (s) srcs.push(s); });
+      var ducks = [];
+      sc.lines.forEach(function (L, i) {
+        var tk = takes[i];
+        if (!tk) return;
+        var w = trimWindow(sc, i);
+        A.playTake(tk, sc0 + w[0], w[0] - takeT0(tk), w[1] - w[0], tk.playGain);
+        ducks.push([sc0 + w[0], sc0 + w[1]]);
+      });
+      // One duck per run of lines: back-to-back lines share a duck, otherwise line i's restore would
+      // land after line i+1's duck and the music would come back up under line i+1.
+      if (sc.music) mergeDucks(ducks, 0.6).forEach(function (d) { A.duckMusic(d[0], d[1]); });
+    }
+    S.prem = { c0: c0, sc0: sc0, endFx: false, srcs: srcs, takes: takes, export: !!opts.export, clip: clip };
     S.phase = 'premiere';
-    S.T = { kind: 'premiere', from: -INTRO, to: sc.duration + OUTRO, c0: c0, clock: 'play', onEnd: premiereEnded };
+    S.T = { kind: 'premiere', from: -INTRO, to: sc.duration + OUTRO, c0: c0, clock: 'play', onEnd: premiereEnded, clip: !!clip, clipEnd: sc.duration, mono: !!clip && isEmbedScene(sc) };
     var scr = $('scr-premiere');
     scr.classList.remove('is-open');
     scr.classList.toggle('is-export', !!opts.export);
@@ -1465,6 +1971,7 @@
 
   function stopPremiere(silent, keepExport) {
     clearTimeout(S.curtainTimer);
+    if (S.prem && S.prem.clip) clipPause();
     if (S.prem) {
       S.prem.srcs.forEach(function (s) { try { s.stop(); } catch (e) { /* */ } });
       if (S.prem.applause) { try { S.prem.applause.stop(); } catch (e) { /* */ } }
@@ -1500,7 +2007,64 @@
     }
   }
 
+  /**
+   * Premiere of a clip, every frame: start the clip when the title card ends (the scene waits at 0 until it
+   * really plays), keep it in sync, set its sound per the audio mode, and schedule each take just ahead.
+   */
+  function premiereClip(T) {
+    var pc = S.prem && S.prem.clip, v = clipV(), sc = S.scene;
+    if (!pc || !v) return;
+    var raw = T.from + (A.clock('play') - T.c0);
+    if (pc.state === 'intro' && raw >= -0.05) {
+      pc.state = 'starting';
+      pc.seekP.then(function () {
+        if (!S.prem || S.prem.clip !== pc) return null;
+        return timeout(v.provider.play(), 9000, 'The clip is taking too long to start.');
+      }).then(function () {
+        if (!S.prem || S.prem.clip !== pc || pc.state !== 'starting') {
+          if ((!S.prem || S.prem.clip !== pc) && S.scene === sc && clipUnowned()) clipPause();
+          return;
+        }
+        var tv = +v.provider.time() - v.offset, T2 = S.T;
+        if (!T2 || T2.kind !== 'premiere') return;
+        T2.from = isFinite(tv) ? U.clamp(tv, 0, 1) : 0;
+        T2.c0 = A.clock('play');
+        T2.last = null;
+        T2.clipLive = true;
+        pc.state = 'live';
+      }).catch(function (e) {
+        if (!S.prem || S.prem.clip !== pc) return;
+        // carry on without the picture moving: your takes still play on time
+        var T2 = S.T;
+        if (T2 && T2.kind === 'premiere') { T2.from = 0; T2.c0 = A.clock('play'); T2.last = null; }
+        pc.state = 'dead';
+        clipPause();
+        toast((e && e.message) || "The clip didn't start.", { kind: 'warn' });
+      });
+    }
+    if (pc.state === 'starting') {
+      T.c0 = A.clock('play') + T.from; // hold the scene at 0 until the clip plays
+      T.last = null;
+      return;
+    }
+    if (pc.state !== 'live' && pc.state !== 'dead') return;
+    clipSync(T);
+    var t = transportTime();
+    if (pc.state === 'live') clipLevel(t < sc.duration ? modeLevel(sc, t) : 0);
+    var takes = S.prem.takes;
+    for (var i = 0; i < sc.lines.length; i++) {
+      var tk = takes[i];
+      if (!tk || pc.sched[i]) continue;
+      var w = trimWindow(sc, i);
+      if (t >= w[0] - 0.6 && t < w[1] - 0.05) {
+        pc.sched[i] = true;
+        A.playTake(tk, T.c0 + (w[0] - T.from), w[0] - takeT0(tk), w[1] - w[0], tk.playGain);
+      }
+    }
+  }
+
   function premiereState(sc, t) {
+    if (sc.video) return sceneState(sc, t, 'premiere'); // real faces: no lip-sync
     var takes = (S.prem && S.prem.takes) || S.sess.takes;
     return sceneState(sc, t, 'premiere', function (mouth) {
       for (var i = 0; i < sc.lines.length; i++) {
@@ -1677,6 +2241,7 @@
     var sc = S.scene;
     if (!sc) return;
     var T = S.T, t;
+    if (T && T.clip) premiereClip(T);
     if (T) {
       t = transportTime();
       if (t >= T.to && !T.ended) { T.ended = true; T.onEnd(); }
@@ -1754,9 +2319,11 @@
       li.appendChild(ch);
       ol.appendChild(li);
     });
-    $('btnSave').hidden = !exportMime();
+    var embed = isEmbedScene(sc);
+    $('btnSave').hidden = !exportMime() || embed;
     var note = $('resNote');
-    if (!S.lastVideo) note.textContent = '';
+    if (embed) note.textContent = "No Save video for " + (sc.video.provider.label || 'online') + " clips: the platform's player can't be recorded.";
+    else if (!S.lastVideo || S.lastVideo.sceneId !== sc.id) note.textContent = '';
     var r = $('results');
     r.hidden = false;
     r.classList.remove('is-in');
@@ -1783,6 +2350,7 @@
 
   function saveVideo() {
     var mime = exportMime(), sc = S.scene;
+    if (sc && isEmbedScene(sc)) { toast("YouTube and TikTok clips can't be saved as video: their player can't be recorded."); return; }
     if (!mime || !sc) { toast("Saving video isn't supported in this browser."); return; }
     var dest = A.streamDestination();
     if (!dest) { toast("Saving video isn't supported in this browser."); return; }
@@ -1808,10 +2376,10 @@
       var type = ex.mime.split(';')[0] || 'video/webm';
       var blob = new Blob(ex.chunks, { type: type });
       var ext = /mp4/.test(type) ? 'mp4' : 'webm';
-      var name = 'dub-booth-' + sc.id + '.' + ext;
+      var name = 'dub-booth-' + (sc.video ? 'clip-' + String(sc.title || 'clip').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) : sc.id) + '.' + ext;
       if (S.lastVideo) { try { URL.revokeObjectURL(S.lastVideo.url); } catch (e) { /* */ } }
       var url = URL.createObjectURL(blob);
-      S.lastVideo = { url: url, name: name, size: blob.size };
+      S.lastVideo = { url: url, name: name, size: blob.size, sceneId: sc.id };
       downloadUrl(url, name);
       S.phase = 'results';
       showResults();
@@ -1863,6 +2431,7 @@
     $('volRange').value = Math.round(settings.volume * 100);
     $('volOut').textContent = Math.round(settings.volume * 100) + '%';
     $('ticksChk').checked = settings.ticks;
+    $('hearChk').checked = settings.hearOriginal;
     $('resetMsg').textContent = '';
     $('resetBtn').textContent = 'Reset progress';
     $('resetBtn').removeAttribute('data-armed');
@@ -1938,10 +2507,13 @@
     on('micContinue', 'click', function () { show('reels'); });
     on('micBabble', 'click', function () { setMode('babble'); show('reels'); });
     on('reelsBack', 'click', function () { show('title'); $('enterBtn').focus({ preventScroll: true }); });
+    on('jumpYourClip', 'click', function () { A.click(); if (DB.clipSetup) DB.clipSetup.open(); });
+    on('jumpFamous', 'click', function () { A.click(); G.showFamous(); });
 
     tap('btnRehearse', rehearse);
     tap('btnRecord', function (e) {
       if (S.phase === 'arming') cancelArming();
+      else if (S.phase === 'cueing') { if (S.cue && S.cue.kind === 'take') cancelCue(true); }
       else if (S.phase === 'take' || S.phase === 'analysing') {
         // the button turns into Cancel as the take starts: a double-click/tap must not cancel it
         if (e.detail > 1 || (S.rec && performance.now() - S.rec.at < 450)) return;
@@ -1952,6 +2524,10 @@
     tap('btnNext', nextLine);
     on('btnPremiere', 'click', function () { A.click(); startPremiere(); });
     on('btnBackReels', 'click', function () { show('reels'); });
+    on('btnEditLines', 'click', function () {
+      if (S.phase === 'take' || S.phase === 'analysing') return;
+      if (CS()) CS().edit();
+    });
 
     var talk = $('btnTalk');
     talk.addEventListener('pointerdown', function (e) {
@@ -1969,7 +2545,7 @@
     on('btnSkip', 'click', skipPremiere);
     on('btnAgain', 'click', function () { startPremiere(); });
     on('btnSave', 'click', function () { saveVideo(); });
-    on('btnFix', 'click', function () { if (S.scene) openScene(S.scene.id); });
+    on('btnFix', 'click', function () { if (S.scene) openScene(S.scene.video ? S.scene : S.scene.id); });
     on('btnReels', 'click', function () { show('reels'); });
 
     // settings
@@ -1991,6 +2567,7 @@
       saveSettings();
     });
     on('ticksChk', 'change', function () { settings.ticks = $('ticksChk').checked; saveSettings(); });
+    on('hearChk', 'change', function () { settings.hearOriginal = $('hearChk').checked; saveSettings(); });
     on('micAgainBtn', 'click', function () {
       closeSettings();
       if (S.phase !== 'idle' && S.phase !== 'results') stopBooth();
@@ -2005,6 +2582,12 @@
         return;
       }
       DB.scenes.forEach(function (sc) { U.store.remove('dubbooth.best.' + sc.id); });
+      // clips' best grades too (their saved line setups stay)
+      try {
+        var ks = [];
+        for (var q = 0; q < localStorage.length; q++) { var key = localStorage.key(q); if (key && key.indexOf('dubbooth.best.clip:') === 0) ks.push(key); }
+        ks.forEach(function (key) { U.store.remove(key); });
+      } catch (e) { /* storage unavailable */ }
       Object.keys(sessions).forEach(function (k) { delete sessions[k]; });
       if (S.scene) {
         S.sess = sessions[S.scene.id] = { takes: S.scene.lines.map(function () { return null; }), attempts: S.scene.lines.map(function () { return 0; }) };
@@ -2019,9 +2602,30 @@
       if (S.screen === 'premiere') show('reels');
     });
 
+    // drag & drop a video (and optionally subtitles) onto the reel shelf
+    var reelsScr = $('scr-reels'), veil = $('shelfDrop');
+    function hasFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
+    reelsScr.addEventListener('dragover', function (e) {
+      if (!hasFiles(e) || !CS()) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      veil.hidden = false;
+    });
+    reelsScr.addEventListener('dragleave', function (e) { if (!e.relatedTarget || !reelsScr.contains(e.relatedTarget)) veil.hidden = true; });
+    reelsScr.addEventListener('drop', function (e) {
+      veil.hidden = true;
+      if (!hasFiles(e) || !CS()) return;
+      e.preventDefault();
+      if (!CS().takeFiles(e.dataTransfer.files)) toast('Drop a video file (MP4, WebM or MOV) to dub it. You can add an .srt or .vtt subtitle file too.');
+    });
+    // a file dropped anywhere else must not navigate away from the game
+    window.addEventListener('dragover', function (e) { if (hasFiles(e)) e.preventDefault(); });
+    window.addEventListener('drop', function (e) { if (hasFiles(e)) { e.preventDefault(); veil.hidden = true; } });
+
     // keyboard
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('keyup', function (e) {
+      if (S.screen === 'clip' && CS() && $('settings').hidden) { CS().keyUp(e); return; }
       if ((e.key === ' ' || e.code === 'Space') && S.screen === 'booth' && settings.mode === 'babble' && $('settings').hidden) {
         e.preventDefault();
         if (A.talking) talkUp();
@@ -2070,16 +2674,21 @@
       }
       return;
     }
+    if (S.screen === 'clip') {
+      if (CS()) CS().key(e);
+      return;
+    }
     if (S.screen === 'reels') {
       if (k === 'Escape') { show('title'); $('enterBtn').focus({ preventScroll: true }); return; }
       if (k === 'ArrowRight' || k === 'ArrowLeft' || k === 'ArrowDown' || k === 'ArrowUp') {
-        var cards = Array.prototype.slice.call(document.querySelectorAll('.reel'));
+        if (typing) return;
+        var cards = Array.prototype.slice.call(document.querySelectorAll('.reel, .reel-card')).filter(function (c) { return c.offsetParent !== null; });
         var idx = cards.indexOf(document.activeElement);
         if (idx < 0) { if (cards[0]) cards[0].focus(); e.preventDefault(); return; }
-        var cols = Math.max(1, Math.round($('shelf').clientWidth / Math.max(1, cards[0].parentNode.clientWidth)));
-        var d = k === 'ArrowRight' ? 1 : k === 'ArrowLeft' ? -1 : k === 'ArrowDown' ? cols : -cols;
-        var nx = cards[U.clamp(idx + d, 0, cards.length - 1)];
-        if (nx) { nx.focus(); e.preventDefault(); }
+        var nx = null;
+        if (k === 'ArrowRight' || k === 'ArrowLeft') nx = cards[U.clamp(idx + (k === 'ArrowRight' ? 1 : -1), 0, cards.length - 1)];
+        else nx = cardBelow(cards, cards[idx], k === 'ArrowDown');
+        if (nx) { nx.focus(); nx.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' }); e.preventDefault(); }
       }
       return;
     }
@@ -2090,6 +2699,20 @@
     if (S.screen === 'title') {
       if (k === 'Enter' && !onButton) { e.preventDefault(); enterBooth(); }
     }
+  }
+
+  /** The card in the next row down (or up) whose centre is closest horizontally (rows span both shelves). */
+  function cardBelow(cards, cur, down) {
+    var r0 = cur.getBoundingClientRect(), cx = r0.left + r0.width / 2, best = null, bestRow = Infinity, bestDx = Infinity;
+    cards.forEach(function (c) {
+      if (c === cur) return;
+      var r = c.getBoundingClientRect();
+      var dy = down ? r.top - r0.bottom : r0.top - r.bottom;
+      if (dy < -r0.height * 0.5) return; // same row or the wrong way
+      var row = Math.round(dy / 10), dx = Math.abs(r.left + r.width / 2 - cx);
+      if (row < bestRow - 2 || (Math.abs(row - bestRow) <= 2 && dx < bestDx)) { best = c; bestRow = Math.min(row, bestRow); bestDx = dx; }
+    });
+    return best;
   }
 
   function trapFocus(e, root) {
@@ -2113,9 +2736,62 @@
       else if (S.screen === 'premiere') premiereFrame();
       else if (S.screen === 'mic') micFrame();
       else if (S.screen === 'reels') reelsFrame(now || performance.now());
+      else if (S.screen === 'clip' && CS()) CS().frame();
+      placeEmbed();
     } catch (e) {
       if (loopErrors++ < 3) console.error('[DUB BOOTH] frame error', e);
     }
+  }
+
+  /**
+   * The one embed host: YouTube / TikTok players live in #embedHost, which is laid exactly over the picture
+   * area of whichever monitor is showing (setup preview, booth monitor or premiere screen), under that
+   * monitor's canvas (transparent for embeds) and overlays. The player is never moved in the DOM: moving an
+   * iframe reloads it. Parked off screen (still sized, so the player keeps working) when no monitor shows it.
+   */
+  var embedPos = { key: '', target: null };
+  function placeEmbed() {
+    var hostEl = $('embedHost');
+    if (!hostEl) return;
+    var p = CS() ? CS().active() : null;
+    if (p && p.kind === 'file') p = null;
+    var target = null;
+    if (p) {
+      if (S.screen === 'clip') target = $('clipGlass');
+      else if (S.screen === 'booth' && S.scene && S.scene.video && S.scene.video.provider === p) target = $('monGlass');
+      else if (S.screen === 'premiere' && S.scene && S.scene.video && S.scene.video.provider === p) target = $('cinema');
+    }
+    var on = !!(target && target.offsetWidth && target.offsetHeight);
+    var key;
+    if (on) {
+      var r = target.getBoundingClientRect();
+      var x = r.left + window.pageXOffset, y = r.top + window.pageYOffset;
+      key = x.toFixed(1) + ',' + y.toFixed(1) + ',' + r.width.toFixed(1) + ',' + r.height.toFixed(1);
+      if (key !== embedPos.key) {
+        hostEl.style.left = x + 'px';
+        hostEl.style.top = y + 'px';
+        hostEl.style.width = r.width + 'px';
+        hostEl.style.height = r.height + 'px';
+      }
+      if (target !== embedPos.target) {
+        embedPos.target = target;
+        var cs = window.getComputedStyle(target);
+        hostEl.style.borderRadius = cs.borderRadius;
+      }
+    } else {
+      key = 'park';
+      if (key !== embedPos.key) {
+        embedPos.target = null;
+        hostEl.style.left = '-10000px';
+        hostEl.style.top = '0px';
+        hostEl.style.width = '480px';
+        hostEl.style.height = '270px';
+      }
+    }
+    embedPos.key = key;
+    if (hostEl.classList.contains('is-on') !== on) hostEl.classList.toggle('is-on', on);
+    var app = $('app');
+    if (app.classList.contains('has-embed') !== on) app.classList.toggle('has-embed', on);
   }
 
   /* ------------------------------------------------------------------ */
@@ -2143,6 +2819,21 @@
       return tk ? { score: tk.score, stamp: tk.stamp, coverage: tk.coverage, onset: tk.onset, release: tk.release, spill: tk.spill, mode: tk.mode, firstVoiced: tk.firstVoiced, lastVoiced: tk.lastVoiced, partial: tk.partial } : null;
     },
     settings: function () { return JSON.parse(JSON.stringify(settings)); },
+    /** Clip scenes: what the clip player is doing relative to the scene clock. */
+    clip: function () {
+      var sc = S.scene, v = sc && sc.video;
+      if (!v || !v.provider) return null;
+      var p = v.provider, pt = null;
+      try { pt = +p.time(); } catch (e) { /* */ }
+      var st = S.T ? transportTime() : null;
+      return {
+        kind: p.kind, sceneId: sc.id, lines: sc.lines.map(function (L) { return { who: L.who, start: L.start, end: L.end, text: L.text }; }),
+        audioMode: v.audioMode, offset: v.offset, duration: sc.duration, providerTime: pt, providerPlaying: !!(p.playing && p.playing()),
+        sceneTime: st, drift: st != null && pt != null ? pt - v.offset - st : null, audioLevel: clipLvl.p === p ? clipLvl.level : null,
+        phase: S.phase, premiere: S.prem && S.prem.clip ? S.prem.clip.state : null, embed: isEmbedScene(sc),
+      };
+    },
+    clipSetup: function () { return CS() ? CS().debug() : null; },
     captureKind: function () { return A.captureKind; },
     exportSupported: function () { return !!exportMime(); },
   };
@@ -2155,6 +2846,13 @@
     wire();
     applyModeUI();
     buildShelf();
+    G.toast = toast;
+    G.ensureAudio = ensureAudio;
+    G.clipError = function (msg) {
+      // a clip player error during booth / premiere playback
+      if (S.screen === 'booth' && (S.T || S.cue)) stopBooth();
+      toast(msg, { kind: 'warn' });
+    };
     if (!A.supported) {
       var f = $('fatal');
       f.textContent = MSG.noaudio;
@@ -2163,7 +2861,7 @@
     if (reduced) document.documentElement.classList.add('reduced');
     if (touchUI) {
       document.documentElement.classList.add('touch');
-      $('reelsHint').textContent = 'Pick a reel and tap it to start dubbing.';
+      $('reelsHint').textContent = 'Tap a cartoon reel to dub it, or dub a real clip: your own video, a link, or a famous scene.';
     }
     window.addEventListener('resize', function () { if (S.screen === 'booth') lockSubtitleHeight(); });
     requestAnimationFrame(loop);

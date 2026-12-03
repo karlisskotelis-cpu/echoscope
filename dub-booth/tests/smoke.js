@@ -45,6 +45,10 @@ const failures = [], notes = [];
 function fail(msg) { failures.push(msg); console.log('  FAIL ' + msg); }
 function ok(msg) { console.log('  ok   ' + msg); }
 function check(cond, msg) { if (cond) ok(msg); else fail(msg); return cond; }
+/** Runtime guard for every context: the built-in reels must not make a single network request. */
+async function guardNet(ctx, label) {
+  await ctx.route((u) => !/^(?:file|data|blob|about):/.test(u.href), (r) => { fail(label + ': network request to ' + r.request().url()); r.abort(); });
+}
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[(s.length / 2) | 0] : 0; };
 const maxOf = (a) => a.reduce((m, x) => (x > m ? x : m), 0);
@@ -269,13 +273,68 @@ function staticChecks() {
   const srcs = Array.from(html.matchAll(/<script\s+src="([^"]+)"\s*><\/script>/g)).map((m) => m[1]);
   const files = fs.readdirSync(path.join(ROOT, 'js', 'scenes')).filter((f) => /\.js$/.test(f)).map((f) => 'js/scenes/' + f);
   const sceneTags = srcs.filter((s) => /^js\/scenes\//.test(s));
-  const ord = srcs.map((s) => (s === 'js/util.js' ? 0 : s === 'js/kit.js' ? 1 : /^js\/scenes\//.test(s) ? 2 : s === 'js/audio.js' ? 3 : s === 'js/game.js' ? 4 : -1));
-  check(ord.every((v, i) => v >= 0 && (i === 0 || v >= ord[i - 1])) && ord[0] === 0 && ord[ord.length - 1] === 4,
-    'script order is util, kit, scenes, audio, game (' + srcs.join(', ') + ')');
-  check(!/type="module"/.test(html) && !/https?:\/\//.test(html.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, '')), 'no ES modules and no network URLs in index.html');
+  const RANK = { 'js/util.js': 0, 'js/kit.js': 1, 'js/audio.js': 3, 'js/featured.js': 4, 'js/clip/links.js': 5, 'js/clip/subs.js': 6,
+    'js/clip/providers.js': 7, 'js/clip/setup.js': 8, 'js/game.js': 9 };
+  const ord = srcs.map((s) => (/^js\/scenes\//.test(s) ? 2 : s in RANK ? RANK[s] : -1));
+  const present = Object.keys(RANK).every((f) => srcs.indexOf(f) >= 0);
+  check(present && ord.every((v, i) => v >= 0 && (i === 0 || v > ord[i - 1] || (v === 2 && ord[i - 1] === 2))) && ord[0] === 0 && ord[ord.length - 1] === 9,
+    'script order is util, kit, scenes, audio, featured, clip/links, clip/subs, clip/providers, clip/setup, game (' + srcs.join(', ') + ')');
+  const htmlNoSvg = html.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, '');
+  check(!/type="module"/.test(html) && !/\b(?:https?|wss?):\/\//i.test(htmlNoSvg) &&
+    !/\b(?:src|href|action|formaction|poster|srcset|data|background)\s*=\s*["']?\s*\/\//i.test(htmlNoSvg) && !/url\(\s*["']?\s*\/\//i.test(htmlNoSvg),
+    'no ES modules and no network URLs (absolute or protocol-relative) in index.html');
   const missingTags = files.filter((f) => sceneTags.indexOf(f) < 0), missingFiles = sceneTags.filter((s) => files.indexOf(s) < 0);
   check(!missingTags.length && !missingFiles.length, 'every scene file has a script tag and every tag has a file (' + files.length + ' scenes)' +
     (missingTags.length ? '; untagged: ' + missingTags.join(', ') : '') + (missingFiles.length ? '; missing: ' + missingFiles.join(', ') : ''));
+
+  // Network: only the official YouTube / TikTok players and YouTube thumbnails, and only from the clip code.
+  console.log('\nStatic: network URLs in code');
+  const ALLOWED = {
+    'js/featured.js': ['www.youtube.com', 'www.youtube-nocookie.com', 'youtube-nocookie.com', 'www.tiktok.com', 'i.ytimg.com'],
+    'js/game.js': ['i.ytimg.com'],
+    'js/clip/setup.js': ['i.ytimg.com'],
+  };
+  const CLIP_HOSTS = ['www.youtube.com', 'www.youtube-nocookie.com', 'youtube-nocookie.com', 'www.tiktok.com', 'i.ytimg.com'];
+  // ...and on those hosts only the player API, the embed / player pages, thumbnails, or a bare origin (origin checks)
+  const PATHS = [/^https:\/\/[^/]+\/?$/, /^https:\/\/www\.youtube\.com\/iframe_api$/, /^https:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\//,
+    /^https:\/\/www\.tiktok\.com\/player\/v1\//, /^https:\/\/i\.ytimg\.com\/vi\//];
+  const code = [];
+  (function walk(dir) {
+    fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).forEach((d) => {
+      const rel = dir + '/' + d.name;
+      if (d.isDirectory()) walk(rel);
+      else if (/\.(js|css)$/.test(d.name)) code.push(rel);
+    });
+  })('js');
+  code.push('css/style.css');
+  // A bare scheme ('https://' + text) or a localhost URL can hide a request to any host, so they are allowed only as
+  // these exact pieces of text: help messages that name the local server, and the link parser adding a scheme.
+  const EXEMPT = {
+    'js/game.js': ['https://, http://localhost'],
+    'js/clip/providers.js': ['then open http://localhost:8765'],
+    'js/clip/links.js': ["'https://' + "],
+  };
+  const bad = [];
+  code.forEach((rel) => {
+    const css = /\.css$/.test(rel);
+    let src = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    // JS line comments ("//" not right after ':' or a quote, so URLs and '//host' strings survive); CSS has none
+    if (!css) src = src.replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
+    (EXEMPT[rel] || []).forEach((t) => { src = src.split(t).join(' '); });
+    const allowed = /^js\/clip\//.test(rel) ? CLIP_HOSTS : ALLOWED[rel] || [];
+    (src.match(/\b(?:https?|wss?):\/\/[^\s'"`)<>]*/gi) || []).forEach((u) => {
+      if (/^http:\/\/www\.w3\.org\/2000\/svg/.test(u)) return;
+      const m = /^https:\/\/([^/:?#,]+)/.exec(u);
+      if (!m || allowed.indexOf(m[1].toLowerCase()) < 0 || !PATHS.some((re) => re.test(u))) bad.push(rel + ': ' + (u || '(bare scheme)'));
+    });
+    // protocol-relative URLs ('//host.tld/...', url(//host...)), dynamic import(), workers, and network APIs
+    (src.match(/(?:['"`(=,]|\burl\()\s*\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi) || []).forEach((u) => bad.push(rel + ': protocol-relative ' + u.trim()));
+    if (!css && /(?:^|[^.\w$])import\s*\(/.test(src)) bad.push(rel + ': dynamic import()');
+    if (!css && /\bnew\s+(?:Shared)?Worker\s*\(/.test(src)) bad.push(rel + ': starts a worker');
+    if (/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\s*\(/.test(src.replace(/new\s+XMLHttpRequest/g, 'XMLHttpRequest('))) bad.push(rel + ': uses a network API');
+  });
+  check(!bad.length, 'no network URLs (absolute, bare-scheme, protocol-relative, import(), workers) except the official YouTube / TikTok players and thumbnails in the clip code (' + code.length + ' files)' +
+    (bad.length ? ': ' + bad.slice(0, 6).join('; ') : ''));
   return files.length;
 }
 
@@ -336,6 +395,7 @@ async function phaseMic(browserArgs) {
   makeWav(wav);
   const browser = await chromium.launch({ args: browserArgs.concat(['--use-file-for-fake-audio-capture=' + wav]) });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await guardNet(ctx, 'A');
   const page = await ctx.newPage();
   const log = attachLogging(page, 'A');
   try {
@@ -423,6 +483,7 @@ async function phaseBabble(browserArgs) {
   console.log('\nPhase B: BABBLE mode, phone 390x844 (Space + TALK button), video export');
   const browser = await chromium.launch({ args: browserArgs });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, acceptDownloads: true });
+  await guardNet(ctx, 'B');
   const page = await ctx.newPage();
   const log = attachLogging(page, 'B');
   try {
@@ -531,6 +592,7 @@ async function phaseScenes(browserArgs) {
   console.log('\nPhase C: every registered scene (babble), desktop');
   const browser = await chromium.launch({ args: browserArgs });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await guardNet(ctx, 'C');
   await ctx.addInitScript(() => { try { localStorage.setItem('dubbooth.settings', JSON.stringify({ mode: 'babble' })); } catch (e) { /* */ } });
   await ctx.addInitScript(pageHelpers);
   const page = await ctx.newPage();
@@ -650,6 +712,7 @@ async function phaseScenes(browserArgs) {
 
   // A browser without MediaRecorder: Save video must be hidden, everything else still works.
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await guardNet(ctx2, 'C (no MediaRecorder)');
   await ctx2.addInitScript(() => {
     try { localStorage.setItem('dubbooth.settings', JSON.stringify({ mode: 'babble' })); } catch (e) { /* */ }
     try { delete window.MediaRecorder; window.MediaRecorder = undefined; } catch (e) { /* */ }
@@ -724,6 +787,7 @@ async function phaseAudio(browserArgs) {
   console.log('\nPhase D: what you hear (bus taps) and lip-sync, babble mode, desktop: ' + ID);
   const browser = await chromium.launch({ args: browserArgs });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await guardNet(ctx, 'D');
   await ctx.addInitScript(() => { try { localStorage.setItem('dubbooth.settings', JSON.stringify({ mode: 'babble' })); } catch (e) { /* */ } });
   await ctx.addInitScript(pageHelpers);
   const page = await ctx.newPage();

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>mock TikTok embed player v1</title>
+<!--
+  Test double for https://www.tiktok.com/player/v1/<id>. tests/clip-providers.js serves it with Playwright's
+  page.route() at that real URL, so messages really come from the https://www.tiktok.com origin.
+  Speaks the player v1 postMessage protocol: host -> player {type, value, 'x-tiktok-player': true} with
+  play / pause / seekTo / mute / unMute; player -> host onPlayerReady, onStateChange (-1, 0, 1, 2, 3),
+  onCurrentTime {currentTime, duration}, onMute, onError. Replies alternate between objects and JSON strings.
+  Quirks copied from the real embed: commands are dropped until the player has booted, and seekTo is ignored
+  until playback has started once (no video before that).
+  Behaviour by video id: ends in 0000 -> onError on the first play; ends in 9999 -> never answers;
+  ends in 1111 -> 12.5 s long; else 30 s.
+  window.__state (read by the test through the frame) records what the player received and its state.
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #101010; color: #ddd; font: 13px sans-serif; }
+  #pic { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+</style>
+</head>
+<body>
+<div id="pic">mock TikTok player</div>
+<script>
+(function () {
+  'use strict';
+  var id = location.pathname.split('/').filter(Boolean).pop() || '';
+  var DUR = /1111$/.test(id) ? 12.5 : 30;
+  var S = (window.__state = {
+    id: id, query: location.search, booted: false, started: false, state: -1, t: 0, anchor: 0,
+    muted: false, received: [], dropped: [], sent: 0,
+  });
+  if (/9999$/.test(id)) return; // never answers
+
+  var asString = false;
+  function post(type, value) {
+    var msg = { type: type, 'x-tiktok-player': true };
+    if (value !== undefined) msg.value = value;
+    asString = !asString;
+    S.sent++;
+    parent.postMessage(asString ? JSON.stringify(msg) : msg, '*');
+  }
+  function now() { return performance.now(); }
+  function media() { return S.state === 1 ? Math.min(DUR, S.t + (now() - S.anchor) / 1000) : S.t; }
+  function setState(s) {
+    if (s === S.state) return;
+    if (S.state === 1) S.t = media();
+    S.state = s;
+    if (s === 1) S.anchor = now();
+    post('onStateChange', s);
+  }
+  function sendTime() { post('onCurrentTime', { currentTime: media(), duration: DUR }); }
+
+  setTimeout(function () { S.booted = true; post('onPlayerReady'); }, 600);
+
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch (err) { return; } }
+    if (!d || d['x-tiktok-player'] !== true || typeof d.type !== 'string') return;
+    if (!S.booted) { S.dropped.push(d.type); return; }
+    S.received.push(d.type + (d.value !== undefined ? ':' + d.value : ''));
+    switch (d.type) {
+      case 'play':
+        if (/0000$/.test(id)) { post('onError', { code: 10204, message: 'video unavailable' }); return; }
+        S.started = true;
+        if (S.state !== 1 && S.state !== 3) {
+          setState(3);
+          setTimeout(function () { if (S.state === 3) setState(1); }, 100);
+        }
+        break;
+      case 'pause':
+        if (S.state === 1 || S.state === 3) setState(2);
+        sendTime();
+        break;
+      case 'seekTo':
+        if (!S.started) return;
+        S.t = Math.max(0, Math.min(DUR, +d.value || 0));
+        if (S.state === 1) S.anchor = now();
+        setTimeout(sendTime, 30);
+        break;
+      case 'mute': S.muted = true; post('onMute', true); break;
+      case 'unMute': S.muted = false; post('onMute', false); break;
+    }
+  });
+
+  setInterval(function () {
+    if (S.state !== 1) return;
+    if (media() >= DUR) { S.t = DUR; setState(0); }
+    sendTime();
+  }, 250);
+})();
+</script>
+</body>
+</html>
