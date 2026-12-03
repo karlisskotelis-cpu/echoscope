@@ -1074,7 +1074,9 @@
     level = U.clamp(level);
     var p = v.provider;
     var out = p.kind !== 'file' && p.audioControl !== 'mute' ? level * settings.volume : level;
-    if (!force && Math.abs(out - clipLvl.v) < 0.004 && clipLvl.p === p) return;
+    // tiny steps inside a ramp are skipped, but the ends (silent, full) are always reached exactly: a ramp's last
+    // frame can land 0.003 short of them, and the next step would be skipped as too small
+    if (!force && clipLvl.p === p && (out === clipLvl.v || (Math.abs(out - clipLvl.v) < 0.004 && level > 0 && level < 1))) return;
     clipLvl.v = out;
     clipLvl.p = p;
     clipLvl.level = level;

@@ -921,7 +921,7 @@ async function phaseC(browser) {
     const live = sm.filter((s) => s.prem === 'live' && s.t != null && s.t > 0.3 && s.t < cDur - 0.2 && !s.done);
     const ins = live.filter((s) => duckZone(lines, s.t, 0.12) === 'in'), outs = live.filter((s) => duckZone(lines, s.t, 0.12) === 'out');
     check(ins.length > 15 && ins.every((s) => s.muted === true && s.level === 0), 'C: premiere: muted inside every line window (' + ins.length + ' samples)', ins.filter((s) => !(s.muted === true && s.level === 0)).slice(0, 3));
-    check(outs.length > 5 && outs.every((s) => s.muted === false && s.vol === 100 && s.level === 1), 'C: premiere: unmuted at volume 100 between the lines (' + outs.length + ' samples)', outs.filter((s) => s.muted || s.vol !== 100).slice(0, 3));
+    check(outs.length > 5 && outs.every((s) => s.muted === false && s.vol === 100 && s.level === 1), 'C: premiere: unmuted at volume 100 between the lines (' + outs.length + ' samples)', outs.filter((s) => !(s.muted === false && s.vol === 100 && s.level === 1)).slice(0, 3));
     const pd = live.filter((s) => s.drift != null).map((s) => s.drift);
     check(pd.length > 40 && maxAbs(pd) < 0.25, 'C: premiere: the scene clock follows the player time (max |player - scene| ' + f3(maxAbs(pd)) + ' s)', pd.filter((x) => Math.abs(x) >= 0.25).slice(0, 5));
     const ctail = sm.filter((s) => s.prem === 'live' && s.t != null && s.t > cDur + 0.3 && !s.done);
