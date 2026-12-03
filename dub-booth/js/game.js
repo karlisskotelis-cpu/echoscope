@@ -1103,6 +1103,9 @@
     return g;
   }
 
+  /** Embeds are paused this long before the video's own end (see clipSync). */
+  var EMBED_END_GUARD = 0.25;
+
   /** Level for the current transport kind at scene time t. */
   function clipLevelFor(kind, sc, t) {
     if (t >= sc.duration) return 0; // never the original sound past the segment (it may hold the next line)
@@ -1122,6 +1125,9 @@
     var p = v.provider, ta = T.from + (A.clock(T.clock) - T.c0);
     if (ta < T.from - 0.001) return; // a take's recording hasn't started yet
     var end = T.clipEnd != null ? T.clipEnd : Infinity;
+    // an embed is stopped a little before the video's own end: one that reaches it goes to ENDED and
+    // YouTube shows its end screen (suggested videos) in the monitor / cinema
+    if (v.embed && v.clipDuration > 0) end = Math.min(end, v.clipDuration - v.offset - EMBED_END_GUARD);
     if (ta >= end) {
       if (!T.clipStopped) { T.clipStopped = true; clipPause(); }
       return;
@@ -1435,7 +1441,9 @@
   function trimWindow(sc, i) {
     var L = sc.lines[i], a = L.start - 0.35, b = L.end + 0.6;
     var nx = sc.lines[i + 1];
-    if (nx) b = Math.min(b, nx.start - 0.1);
+    // up to the next line, but never into this line itself (clip lines can be back to back; the next take's
+    // window starts 0.35 s early, so the two just overlap a little)
+    if (nx) b = Math.max(L.end, Math.min(b, nx.start - 0.1));
     return [Math.max(0, a), Math.min(b, sc.duration)];
   }
 
@@ -2103,7 +2111,8 @@
     c.globalAlpha = a;
     c.font = '800 ' + Math.round(17 * k) + 'px ui-rounded, system-ui, -apple-system, "Segoe UI", sans-serif';
     var nameW = c.measureText(name).width;
-    var lines = wrapText(c, name + L.text, k > 1.2 ? 596 : 540);
+    // a clip line left without text: the booth's "(say their line!)" is a hint for you, not a caption
+    var lines = wrapText(c, name + (L.blank ? '\u2026' : L.text), k > 1.2 ? 596 : 540);
     var lh = Math.round(22 * k), padY = 7 * k, padX = Math.min(14 * k, 16), boxH = lines.length * lh + 2 * padY;
     var maxW = 0;
     lines.forEach(function (s) { maxW = Math.max(maxW, c.measureText(s).width); });
@@ -2313,7 +2322,7 @@
       var who = el('span', 'rl-who', speakerName(sc, L));
       who.style.color = speakerColor(sc, L);
       li.appendChild(who);
-      li.appendChild(el('span', 'rl-text', L.text));
+      li.appendChild(el('span', 'rl-text', L.blank ? '\u2026' : L.text));
       var ch = el('span', 'chip-score ' + st.cls, tk && !tk.dead ? String(tk.score) : '0');
       ch.title = st.text;
       li.appendChild(ch);
@@ -2321,9 +2330,11 @@
     });
     var embed = isEmbedScene(sc);
     $('btnSave').hidden = !exportMime() || embed;
+    // the note is rewritten for every scene (an embed's reason must not stay under another scene's Save video)
     var note = $('resNote');
     if (embed) note.textContent = "No Save video for " + (sc.video.provider.label || 'online') + " clips: the platform's player can't be recorded.";
-    else if (!S.lastVideo || S.lastVideo.sceneId !== sc.id) note.textContent = '';
+    else if (S.lastVideo && S.lastVideo.sceneId === sc.id) savedNote(note, S.lastVideo);
+    else note.textContent = '';
     var r = $('results');
     r.hidden = false;
     r.classList.remove('is-in');
@@ -2382,12 +2393,7 @@
       S.lastVideo = { url: url, name: name, size: blob.size, sceneId: sc.id };
       downloadUrl(url, name);
       S.phase = 'results';
-      showResults();
-      var note = $('resNote');
-      note.textContent = 'Saved ' + name + ' (' + (blob.size / 1048576).toFixed(1) + ' MB). ';
-      var a = el('a', null, 'Download again');
-      a.href = url; a.download = name;
-      note.appendChild(a);
+      showResults(); // (says "Saved ...", with Download again)
     };
     S.exporting = ex;
     try { rec.start(500); } catch (e) { S.exporting = null; toast("Couldn't start the video recorder in this browser."); return; }
@@ -2395,6 +2401,14 @@
     startPremiere({ export: true });
   }
   G.saveVideo = saveVideo;
+
+  /** "Saved <name> (<size> MB). Download again" in the results note, for the video v = S.lastVideo. */
+  function savedNote(note, v) {
+    note.textContent = 'Saved ' + v.name + ' (' + (v.size / 1048576).toFixed(1) + ' MB). ';
+    var a = el('a', null, 'Download again');
+    a.href = v.url; a.download = v.name;
+    note.appendChild(a);
+  }
 
   function cancelExport(silent) {
     var ex = S.exporting;
@@ -2834,6 +2848,8 @@
       };
     },
     clipSetup: function () { return CS() ? CS().debug() : null; },
+    /** [from, to] scene time each take of the current scene plays in Listen and the premiere. */
+    takeWindows: function () { var sc = S.scene; return sc ? sc.lines.map(function (L, i) { return trimWindow(sc, i); }) : null; },
     captureKind: function () { return A.captureKind; },
     exportSupported: function () { return !!exportMime(); },
   };

@@ -76,7 +76,7 @@ S is 90 or more, A is 78, B is 62, C is 45, and anything lower is D.
 | Booth | Up / Down | Select a line |
 | Booth | Space (hold) | Talk, in Babble mode |
 | Booth | Esc | Cancel a take, stop playback, or go back to the reel shelf |
-| Clip setup | Space | Play / pause the clip (right after a link or file loads, Play has the focus, so Space works at once) |
+| Clip setup | Space | Play / pause the clip (right after a clip loads, the preview has the keyboard focus, so Space, M and Enter work at once) |
 | Clip setup | M (hold) | Mark a line: press when someone starts talking, let go when they stop |
 | Clip setup | Backspace | Undo your last mark |
 | Clip setup | Left / Right | Jump 1 s back / forward (with Shift: 5 s) |
@@ -105,15 +105,21 @@ under the shelf's title jump straight there). The clip setup screen has three wa
 Then:
 
 - **Segment.** Up to 90 seconds of the clip. Scrub to a spot and press *Set start here* / *Set end here*. The
-  default is the first 45 seconds (or the part around the first subtitles). If you never set the end yourself,
-  *Start dubbing* ends the scene 2 seconds after your last line, so you don't sit through a long silent tail (a
-  message says so when that cuts more than a few seconds; *Edit lines* and *Set end here* change it).
+  default is the whole clip when it is 90 seconds or shorter (most Shorts and TikToks), otherwise the first 45
+  seconds (or the part around the first subtitles). If you never set the end yourself, *Start dubbing* ends the
+  scene 2 seconds after your last line, so you don't sit through a long silent tail (a message says so when that
+  cuts more than a few seconds; *Set end here* changes it). That trim is redone on every start and isn't saved as
+  your choice: the setup keeps the whole default segment, so lines you mark later in the clip still count. A
+  YouTube or TikTok player is paused a quarter of a second before the video's own end, so the platform's end
+  screen (with its suggested videos) never shows in the monitor.
 - **Lines.** Either *import subtitles* (`.srt` or `.vtt`: speaker names like `JOHN:` or `[JOHN]` and dialogue
-  dashes are recognised, cues too short to dub are skipped and lines over 8 s are flagged), or **mark them by
+  dashes are recognised, cues too short to dub are skipped and lines over 8 s are flagged; a clip has 6 speakers at
+  most, and further names share the 6th, keeping the name in the line's text), or **mark them by
   hand**: play the clip and hold **M** (or press and hold the big **MARK LINE** button) while someone talks. Press
   when they start, let go when they stop. Marks are moved 0.15 s earlier to make up for your reaction time. New
   lines alternate between Speaker 1 and Speaker 2; tap a line's speaker to switch it, and add or rename speakers
-  above the list. Typing what they say is optional: a line without text shows "(say their line!)". Every line can
+  above the list. Typing what they say is optional: a line without text shows "(say their line!)" in the booth,
+  and just the speaker's name in the premiere's captions and the results. Every line can
   be nudged by 0.1 s, typed in exactly, previewed with a second either side, or deleted. **Backspace** undoes your
   last mark. Overlapping lines are trimmed (the later line wins).
 - **Original sound while you dub** (for Listen and the premiere): *Duck* (the default: the clip's sound fades out
@@ -124,8 +130,10 @@ Then:
   takes with the clip's sound as chosen above. In Babble mode every speaker gets their own voice.
 
 If a clip can't be loaded (a bad link, a video that can't be embedded, no connection, a file the browser can't
-play), the setup says why in one message with **Try again** and **Pick another clip**, and nothing of it is left
-running.
+play), the setup says why in one message with **Try again** and **Pick another clip** (scrolled into view, with
+Try again focused; for a pasted link the reason also shows under the link field), and nothing of it is left
+running. Offline, a link or a Famous scene says so straight away (the local-server steps only show when the game
+was opened from its folder).
 
 Each clip's setup (segment, lines, speakers, audio mode) is saved in this browser, so loading the same clip again
 restores it, and a Famous scene you've marked goes straight to the booth next time ("Ready" on its card; *Edit
@@ -200,8 +208,11 @@ It takes about eight minutes. `PHASES=C,D node dub-booth/tests/smoke.js` runs ju
   thumbnail host. Bare `https://` / `http://localhost` strings, protocol-relative `//host` URLs (in HTML, JS and
   CSS), dynamic `import()` and web workers are flagged too, apart from a few listed exceptions (the local-server
   hint and the code that builds the official player addresses).
-- **Network, at run time:** every phase's browser fails any request that isn't to the page's own files, so a
-  network request the static check missed fails the run.
+  The whole of `index.html` is checked, not just its attributes: no inline `<script>`, `@import`, meta refresh or
+  network API either. URLs spelled to dodge the check (a template literal like `` `${location.protocol}//host` ``,
+  escaped `\/\/` or `\u003a`, a scheme split over strings) are flagged as well.
+- **Network, at run time:** every phase's browser fails any request that isn't to the page's own local files (a
+  `file://host/...` network share counts as a request), so a network request the static check missed fails the run.
 - **A, mic mode, desktop:** a fake microphone is fed by a generated WAV file. It runs the mic check, then
   two full playthroughs (Marigold Lane and Soufflé or Die): every line recorded and scored, the premiere,
   the results card, and the saved best grade.
@@ -227,7 +238,7 @@ players' protocols):
 
 ```sh
 node dub-booth/tests/clip-unit.js        # link recognition, .srt / .vtt parsing (and its speed on hostile files), lines from subtitles
-node dub-booth/tests/clip-providers.js   # the file, YouTube and TikTok players behind the common interface (incl. play() cancelled by pause())
+node dub-booth/tests/clip-providers.js   # the file, YouTube and TikTok players behind the common interface (incl. play() cancelled by pause(), and pause-then-play with late player events)
 node dub-booth/tests/clip.js             # end to end: Your Clip and Famous scenes, about four minutes
 SHOTS_DIR=/some/dir node dub-booth/tests/clip.js   # also save screenshots at 1280x800, 390x844, 844x390, 360x640
 ```
@@ -241,17 +252,23 @@ phases). `PHASES=A,C` runs just some phases; `REAL_YT=0` skips the optional real
   `tests/fixtures/clip-scene.srt` (speakers, dash lines, tags and cues outside the segment), edit a line. In the booth the monitor shows the right frame, rehearse stays in sync
   (frame and drift under 0.15 s), every line is recorded with Space, then Listen, the premiere (in Duck mode the
   clip's sound is off under each line and back between them), the results, the saved best grade, and Save video
-  (a real WebM). Leaving removes the player. A WebM with no duration in the file still opens.
+  (a real WebM, and the results' "Saved ..." note rewritten on the next results of the same scene). Leaving removes
+  the player. A WebM with no duration in the file still opens.
 - **B, your own file, mic mode, phone-sized touch screen:** a portrait clip is pillarboxed; lines are marked by
   holding MARK LINE at known times (with an undo and a speaker toggle); every line is recorded with the fake
-  mic; premiere and results; after a reload the same file gets its lines back.
+  mic; premiere and results (a line without text listed as "…"); after a reload the same file gets its lines back
+  with the whole default segment (not the end trimmed for the last dub), so a line marked later still counts.
 - **C, YouTube (stand-in player API):** Famous thumbnails requested only once that section is reached, link forms
-  (Play gets the focus once a link loads), the Famous scene card, the player laid exactly under the preview, marking
-  with M, Esc pausing the preview without leaving, the scene ending 2 s after the last line when the segment's end
-  was never set, rehearse at full sound, takes muted, the premiere ducking the player while the scene clock follows
-  it (and the player holding at the segment's end during the outro), Save video hidden with the reason, the card
-  turning "Ready", and plain messages for a clip that can't be embedded (one card with Try again / Pick another
-  clip, no player left) and for a YouTube that can't be reached or never answers.
+  (the preview gets the keyboard focus once a link loads; Enter there is Start dubbing, Space plays and pauses), the
+  Famous scene card, the player laid exactly under the preview, marking with M, a quick Pause-then-Play, Esc pausing
+  the preview without leaving, the scene ending 2 s after the last line when the segment's end was never set (also
+  when a "Ready" card goes straight to the booth, with the untrimmed end saved), rehearse at full sound, takes
+  muted, the premiere ducking the player while the scene clock follows it (and the player holding at the segment's
+  end during the outro), Save video hidden with the reason, the card turning "Ready", a 6 s video whose segment
+  ends at its end (the preview and rehearse pause the player before it, so it never reaches ENDED), and plain
+  messages for a clip that can't be embedded (one card with Try again / Pick another clip, no player left, in view
+  on a 360x640 screen), for a YouTube that can't be reached or never answers (a pasted link and a Famous scene),
+  and for being offline.
 - **D, TikTok (stand-in player page):** the player's startup, duration, Low explained as unavailable, marking,
   muted takes, the premiere's mute ducking (the player holding at the segment's end during the outro), and
   messages from other sites or frames ignored.

@@ -45,9 +45,10 @@ const failures = [], notes = [];
 function fail(msg) { failures.push(msg); console.log('  FAIL ' + msg); }
 function ok(msg) { console.log('  ok   ' + msg); }
 function check(cond, msg) { if (cond) ok(msg); else fail(msg); return cond; }
-/** Runtime guard for every context: the built-in reels must not make a single network request. */
+/** Runtime guard for every context: the built-in reels must not make a single network request. Local files only:
+ *  a file: URL with a host (file://host/...) is a network share (SMB on Windows), so it counts as a request too. */
 async function guardNet(ctx, label) {
-  await ctx.route((u) => !/^(?:file|data|blob|about):/.test(u.href), (r) => { fail(label + ': network request to ' + r.request().url()); r.abort(); });
+  await ctx.route((u) => !/^(?:file:\/\/\/|data:|blob:|about:)/.test(u.href), (r) => { fail(label + ': network request to ' + r.request().url()); r.abort(); });
 }
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[(s.length / 2) | 0] : 0; };
@@ -280,9 +281,18 @@ function staticChecks() {
   check(present && ord.every((v, i) => v >= 0 && (i === 0 || v > ord[i - 1] || (v === 2 && ord[i - 1] === 2))) && ord[0] === 0 && ord[ord.length - 1] === 9,
     'script order is util, kit, scenes, audio, featured, clip/links, clip/subs, clip/providers, clip/setup, game (' + srcs.join(', ') + ')');
   const htmlNoSvg = html.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, '');
-  check(!/type="module"/.test(html) && !/\b(?:https?|wss?):\/\//i.test(htmlNoSvg) &&
-    !/\b(?:src|href|action|formaction|poster|srcset|data|background)\s*=\s*["']?\s*\/\//i.test(htmlNoSvg) && !/url\(\s*["']?\s*\/\//i.test(htmlNoSvg),
-    'no ES modules and no network URLs (absolute or protocol-relative) in index.html');
+  // the whole page, not just attributes: <style>@import, a meta refresh, a srcset candidate, an inline handler or <script>
+  const htmlBad = [];
+  if (/type="module"/.test(html)) htmlBad.push('an ES module');
+  if (/\b(?:https?|wss?):\/\//i.test(htmlNoSvg)) htmlBad.push('an absolute URL');
+  if (/\b(?:src|href|action|formaction|poster|srcset|data|background)\s*=\s*["']?\s*\/\//i.test(htmlNoSvg) || /url\(\s*["']?\s*\/\//i.test(htmlNoSvg) ||
+    /(?:['"`(=,}\s]|\burl\()\s*\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+/i.test(htmlNoSvg)) htmlBad.push('a protocol-relative URL');
+  if (/@import\b/i.test(html)) htmlBad.push('a CSS @import');
+  if (/http-equiv\s*=\s*["']?\s*refresh/i.test(html)) htmlBad.push('a meta refresh');
+  if (Array.from(html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)).some((m) => !/\bsrc\s*=/.test(m[1]) || m[2].trim())) htmlBad.push('an inline <script>');
+  if (/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|Worker)\s*\(/.test(html)) htmlBad.push('a network API');
+  check(!htmlBad.length, 'no ES modules, inline scripts, @import, meta refresh or network URLs (absolute or protocol-relative) in index.html' +
+    (htmlBad.length ? ': ' + htmlBad.join(', ') : ''));
   const missingTags = files.filter((f) => sceneTags.indexOf(f) < 0), missingFiles = sceneTags.filter((s) => files.indexOf(s) < 0);
   check(!missingTags.length && !missingFiles.length, 'every scene file has a script tag and every tag has a file (' + files.length + ' scenes)' +
     (missingTags.length ? '; untagged: ' + missingTags.join(', ') : '') + (missingFiles.length ? '; missing: ' + missingFiles.join(', ') : ''));
@@ -318,8 +328,9 @@ function staticChecks() {
   code.forEach((rel) => {
     const css = /\.css$/.test(rel);
     let src = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    // JS line comments ("//" not right after ':' or a quote, so URLs and '//host' strings survive); CSS has none
-    if (!css) src = src.replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
+    // JS line comments ("//" not right after ':', a quote or the '}' of a template's ${...}, so URLs and '//host'
+    // strings survive); CSS has none
+    if (!css) src = src.replace(/(^|[^:'"`\\}])\/\/[^\n]*/g, '$1');
     (EXEMPT[rel] || []).forEach((t) => { src = src.split(t).join(' '); });
     const allowed = /^js\/clip\//.test(rel) ? CLIP_HOSTS : ALLOWED[rel] || [];
     (src.match(/\b(?:https?|wss?):\/\/[^\s'"`)<>]*/gi) || []).forEach((u) => {
@@ -328,7 +339,10 @@ function staticChecks() {
       if (!m || allowed.indexOf(m[1].toLowerCase()) < 0 || !PATHS.some((re) => re.test(u))) bad.push(rel + ': ' + (u || '(bare scheme)'));
     });
     // protocol-relative URLs ('//host.tld/...', url(//host...)), dynamic import(), workers, and network APIs
-    (src.match(/(?:['"`(=,]|\burl\()\s*\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi) || []).forEach((u) => bad.push(rel + ': protocol-relative ' + u.trim()));
+    (src.match(/(?:['"`(=,}]|\burl\()\s*\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi) || []).forEach((u) => bad.push(rel + ': protocol-relative ' + u.trim()));
+    // URLs spelled so the checks above can't read them: escaped slashes or colon, or a scheme split over strings
+    if (!css && /['"`][^'"`\n]*?(?:\\\/\\\/|\\u003a|\\x3a)/i.test(src)) bad.push(rel + ': an escaped "//" or ":" in a string');
+    if (!css && /['"`](?:s|ps|tps|ttps|ss)?:\/\//i.test(src.replace(/\b(?:https?|wss?):\/\//gi, ''))) bad.push(rel + ': a URL scheme split over strings');
     if (!css && /(?:^|[^.\w$])import\s*\(/.test(src)) bad.push(rel + ': dynamic import()');
     if (!css && /\bnew\s+(?:Shared)?Worker\s*\(/.test(src)) bad.push(rel + ': starts a worker');
     if (/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\s*\(/.test(src.replace(/new\s+XMLHttpRequest/g, 'XMLHttpRequest('))) bad.push(rel + ': uses a network API');

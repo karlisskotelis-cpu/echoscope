@@ -8,9 +8,10 @@
  *   errorOnPlayN: {videoId: [code, n]}   onError(code) on the n-th play (1 = first)
  *   zeroDurationUntilPlay: {videoId: 1}  getDuration() is 0 until playback has started once
  *   readyDelay: ms (60)   tick: ms between coarse getCurrentTime() updates (250)
+ *   eventDelay: ms (0)    how late onStateChange / onError reach the page (the real player's postMessage latency)
  * }
  * Exposes window.__ytMock.created = [{videoId, opts, player, iframe}], and per player: .state(), .media(), .vol, .muted,
- * .calls (method names in order). Behaves like the real player where it matters: seekTo() from unstarted / cued /
+ * .calls (method names in order), .states (every state it went through, e.g. 0 = ENDED: YouTube's end screen). Behaves like the real player where it matters: seekTo() from unstarted / cued /
  * ended starts playback, seekTo() while paused stays paused, getCurrentTime() is coarse, events arrive async.
  */
 (function () {
@@ -29,7 +30,7 @@
     var ev = opts.events || {};
     var dur = cfg('durations', id, 120);
     var state = -1, mediaT = 0, anchor = 0, cached = 0, played = false, destroyed = false, plays = 0;
-    self.vol = 100; self.muted = false; self.calls = [];
+    self.vol = 100; self.muted = false; self.calls = []; self.states = [];
 
     var iframe = document.createElement('iframe');
     iframe.id = (host && host.id) || 'ytmock-' + M.created.length;
@@ -46,7 +47,7 @@
       setTimeout(function () {
         if (destroyed || typeof ev[name] !== 'function') return;
         ev[name]({ target: self, data: data });
-      }, 0);
+      }, M.eventDelay || 0);
     }
     function media() {
       if (state === PS.PLAYING) return Math.min(dur, mediaT + (nowMs() - anchor) / 1000);
@@ -56,6 +57,7 @@
       if (s === state) return;
       if (state === PS.PLAYING) mediaT = media();
       state = s;
+      self.states.push(s);
       if (s === PS.PLAYING) { anchor = nowMs(); played = true; }
       fire('onStateChange', s);
     }

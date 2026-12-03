@@ -1309,6 +1309,8 @@ input[type="range"] { width: 100%; margin: 10px 0 6px; accent-color: var(--amber
 .seg-times > span { color: var(--muted); }
 .seg-len { margin-left: 6px; font-size: 12px; color: var(--muted); }
 .clip-note { margin: 0; min-height: 1.4em; font-size: 14px; font-weight: 700; color: var(--cream-2); }
+.clip-monitor:focus { outline: none; }
+.clip-monitor:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
 .clip-note.is-warn { color: #ffb4aa; }
 
 .clip-side {
@@ -1470,6 +1472,15 @@ input[type="range"] { width: 100%; margin: 10px 0 6px; accent-color: var(--amber
   .clip-lines { max-height: 56vh; max-height: 56svh; }
   .clip-monitor { width: min(100%, 860px); }
 }
+/* tablets in landscape and small laptop windows: the preview is sized by the window's height too, so Play,
+   MARK LINE and the note under them stay in view (by width alone it filled the screen at 1024x768) */
+@media (min-width: 701px) and (max-width: 1060px) and (min-height: 561px) {
+  .monitor.clip-monitor {
+    width: min(100%, 860px, calc((100vh - 480px) * 16 / 9 + 36px));
+    width: min(100%, 860px, calc((100svh - 480px) * 16 / 9 + 36px));
+    min-width: min(100%, 440px);
+  }
+}
 @media (max-width: 900px) {
   .ways, .screen-clip.has-clip .ways { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .way-link { grid-column: 1 / -1; }
@@ -1527,7 +1538,10 @@ input[type="range"] { width: 100%; margin: 10px 0 6px; accent-color: var(--amber
   .screen-clip.has-clip .ways { order: 2; margin-top: 14px; }
   .screen-clip.has-clip .env-panel { order: 3; }
   .screen-clip.has-clip .clip-msg { order: 0; margin: 0 0 8px; }
-  .clip-work { grid-template-columns: minmax(0, calc((100svh - var(--hdr) - 150px) * 16 / 9 + 12px)) minmax(0, 1fr); gap: 10px; }
+  /* (sized so MARK LINE and a one-line note under it stay on screen) */
+  .clip-work { grid-template-columns: minmax(0, calc((100svh - var(--hdr) - 166px) * 16 / 9 + 12px)) minmax(0, 1fr); gap: 10px; }
+  .clip-stage { gap: 6px; }
+  .clip-note { min-height: 0; font-size: 12px; line-height: 1.3; }
   .clip-side { position: static; max-height: none; }
   /* the list already fits beside the preview: a sticky Start dubbing would only cover its last row */
   .clip-side > #cStart { position: static; }

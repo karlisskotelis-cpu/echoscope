@@ -651,11 +651,13 @@
 
     function onState(s) {
       s = +s;
+      var prev = state;
       state = s;
       changes++;
       if (s === 1) clock.startPlaying(cur());
       if (s === 2 || s === 0 || s === 5 || s === -1) clock.unfreeze();
-      emit(s === 1 ? 'playing' : s === 2 ? 'paused' : s === 3 ? 'buffering' : s === 0 ? 'ended' : null);
+      // (pause() already said 'paused' when it asked the player to pause)
+      if (!(s === 2 && prev === 2)) emit(s === 1 ? 'playing' : s === 2 ? 'paused' : s === 3 ? 'buffering' : s === 0 ? 'ended' : null);
       W.notify();
     }
 
@@ -841,6 +843,9 @@
       if (!player || !ready) return;
       if (state === 1 || state === 3) clock.freeze(P.time());
       try { player.pauseVideo(); } catch (e) { /* */ }
+      // stop claiming to play now, not when the player's (asynchronous) state report arrives: a quick
+      // pause-then-play must not read as "still playing" (and play() must send playVideo again)
+      if (state === 1 || state === 3) { state = 2; emit('paused'); }
     };
 
     P.playing = function () { return !!player && ready && state === 1; };

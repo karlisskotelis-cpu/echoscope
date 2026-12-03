@@ -555,6 +555,34 @@ async function testYouTube(browser) {
     });
     check(ycx.code === 'cancelled' && ycx.ms < 300 && !ycx.playing && ycx.state === 2, 'play() then pause(): play() rejects at once as "cancelled", the player stays paused', ycx);
 
+    // the real player reports state changes late (postMessage): pause() must stop claiming to play at once,
+    // and a play() right after it must still send playVideo (a quick Pause-then-Play in the setup resumed nothing)
+    const yqk = await page.evaluate(async () => {
+      const p = yp, pl = T.frameOf(p).player, out = [];
+      __ytMock.eventDelay = 60;
+      try {
+        for (const gap of [0, 40]) {
+          await p.play();
+          await T.sleep(250);
+          const n0 = yh.states.length;
+          p.pause();
+          const after = p.playing();
+          if (gap) await T.sleep(gap);
+          const pr = T.errOf(p.play());
+          const e = await pr;
+          await T.sleep(300);
+          out.push({ gap, playingRightAfterPause: after, e: e && e.code, playing: p.playing(), state: pl.state(),
+            pausedHooks: yh.states.slice(n0).filter((s) => s === 'paused').length });
+        }
+        p.pause();
+        await T.sleep(200);
+      } finally { __ytMock.eventDelay = 0; }
+      return out;
+    });
+    check(yqk.every((r) => r.playingRightAfterPause === false), 'pause(): playing() is false at once, before the player reports PAUSED', yqk);
+    check(yqk.every((r) => r.e === null && r.playing && r.state === 1), 'pause() then play() 0 / 40 ms later (60 ms event latency): it plays again', yqk);
+    check(yqk.every((r) => r.pausedHooks === 1), 'one "paused" state per pause (the late report is not a second one)', yqk);
+
     const vt = await page.evaluate(async () => {
       const p = DB.clip.createProvider({ kind: 'youtube', id: 'wpzuaxNZD2k' }, T.hooks());
       p.mount(document.getElementById('mon2')); // before load

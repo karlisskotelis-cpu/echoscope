@@ -31,6 +31,7 @@
     { pitch: 128, rate: 6.0, timbre: 'robot' },
   ];
   var BLANK = '(say their line!)';
+  var EMBED_END = 0.25;  // embeds stop this long before the video's own end (ENDED = YouTube's end screen)
   var VIDEO_EXT = /\.(mp4|m4v|webm|mov|mkv|ogv|ogg|avi|3gp)$/i;
   var SUB_EXT = /\.(srt|vtt)$/i;
 
@@ -110,6 +111,7 @@
     });
     return {
       segStart: s0, segEnd: Math.min(s1, dur > 0 && isFinite(dur) ? dur : s1),
+      segAuto: r.segAuto === true, // the end was never set by the player (Start dubbing trims it again each time)
       audioMode: MODES.indexOf(r.audioMode) >= 0 ? r.audioMode : 'duck',
       speakers: speakers, lines: lines,
       title: typeof r.title === 'string' ? clean(r.title, MAX_TITLE) : '',
@@ -132,10 +134,14 @@
     clearTimeout(saveTimer);
     if (!C || !C.key || C.status !== 'ready') return;
     if (!C.lines.length) { U.store.remove(storeKey(C.key)); return; }
+    // an end the player never set is saved untrimmed (the 2 s-after-the-last-line trim is redone on every start,
+    // so lines marked later in the clip still count)
+    var auto = !C.segTouched;
     U.store.set(storeKey(C.key), {
       v: 1,
       segStart: r2(C.segStart),
-      segEnd: r2(C.segEnd),
+      segEnd: r2(auto && C.segAutoEnd != null ? C.segAutoEnd : C.segEnd),
+      segAuto: auto,
       audioMode: C.audioMode,
       speakers: C.speakers.map(function (s) { return { name: s.name, color: s.color }; }),
       lines: C.lines.map(function (L) { return { start: L.start, end: L.end, text: L.text, speaker: L.spk }; }),
@@ -208,6 +214,7 @@
       linkText: typeof opts.linkText === 'string' ? opts.linkText : null, segAutoEnd: null,
     };
     setMsg('');
+    note('');
     if (!opts.direct) {
       showWork(true);
       setMsg('Loading ' + (source.kind === 'file' ? 'your video' : 'the ' + provLabel(source.kind) + ' player') + '…');
@@ -257,15 +264,16 @@
       if (directFailed) {
         note(C.restored ? 'None of your saved lines are inside the segment — move the segment or mark new lines.'
           : "Your saved lines for this clip couldn't be used — mark them again.", true);
-      } else if (C.restored) note('Welcome back — restored ' + C.restored + (C.restored === 1 ? ' line' : ' lines') + ' for this clip.');
-      else if (C.durUnknown) note("This video didn't say how long it is: set the segment's end by hand.");
+      } else if (C.restored) note('Welcome back — restored ' + C.restored + (C.restored === 1 ? ' line' : ' lines') + ' for this clip.', false, true);
+      else if (C.durUnknown) note("This video didn't say how long it is: set the segment's end by hand.", false, true);
       else note(touchUI ? 'Play the clip and hold MARK LINE while someone talks.' : 'Play the clip (Space) and hold M or MARK LINE while someone talks.');
       linkStatus(source.kind === 'file' ? '' : 'Loaded: ' + provLabel(source.kind) + ' video.', 'ok');
       if (source.kind === 'file') fileStatus('Loaded ' + clean(source.file && source.file.name, 60) + ' (' + (C.durUnknown ? 'length unknown' : fmt(C.duration)) + ').', 'ok');
-      // keyboard: out of the link / file field, so Space plays and M marks straight away
+      // keyboard: out of the link / file field onto the preview, so Space plays, M marks and Enter starts dubbing
+      // straight away (on a button Enter would click it instead)
       var ae = document.activeElement;
       if (!touchUI && (!ae || ae === document.body || ae.id === 'linkInput' || ae.id === 'linkLoad' || ae.id === 'fileInput')) {
-        try { $('cPlay').focus({ preventScroll: true }); } catch (e) { /* */ }
+        focusPreview();
       } else if (touchUI && ae && ae.id === 'linkInput') {
         // touch: close the on-screen keyboard so the loaded clip is in view
         try { ae.blur(); } catch (e) { /* */ }
@@ -293,10 +301,19 @@
     }
     if (G().screen() !== 'clip') { G().toast(msg, { kind: 'warn' }); return; }
     showWork(false);
-    setMsg(msg, true, true);
-    if (C.kind !== 'file') linkStatus("That link didn't load.", 'err');
-    else fileStatus("That file didn't open.", 'err');
+    // a Famous scene wasn't pasted: name it on the card, and leave the (empty) link field's status alone
+    setMsg(C.linkText == null && C.featured ? "Couldn't load \"" + clean(C.title, 60) + '". ' + msg : msg, true, true);
+    if (C.kind === 'file') fileStatus("That file didn't open (see below).", 'err');
+    else if (C.linkText != null) linkStatus(msg, 'err');
+    else linkStatus('', '');
     renderAll();
+    // the card sits under the ways in: bring it (the reason and Try again) into view, on small phones too
+    var card = $('clipMsgCard'), ae = document.activeElement;
+    var typingElsewhere = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.type !== 'file' &&
+      !(ae.id === 'linkInput' && C.linkText != null && ae.value === C.linkText);
+    try { card.scrollIntoView({ block: 'nearest' }); } catch (e) { /* */ }
+    if (!touchUI && !typingElsewhere) { try { $('clipRetry').focus({ preventScroll: true }); } catch (e) { /* */ } }
+    else if (touchUI && ae && ae.id === 'linkInput') { try { ae.blur(); } catch (e) { /* */ } }
   }
 
   /** "Try again" on the error card: the same source again. */
@@ -317,7 +334,8 @@
     fileStatus('', '');
     $('linkInput').value = '';
     renderAll();
-    try { $('linkInput').focus({ preventScroll: true }); } catch (e) { /* */ }
+    // (not on touch: that would pop up the on-screen keyboard)
+    if (!touchUI) { try { $('linkInput').focus({ preventScroll: true }); } catch (e) { /* */ } }
   }
 
   /** Restore this clip's saved setup, or pick defaults. */
@@ -326,7 +344,8 @@
     if (rec) {
       C.segStart = rec.segStart;
       C.segEnd = rec.segEnd;
-      C.segTouched = true;
+      C.segTouched = !rec.segAuto;
+      C.segAutoEnd = null;
       C.audioMode = rec.audioMode;
       C.speakers = rec.speakers.length >= 2 ? rec.speakers : rec.speakers.concat([{ name: 'Speaker 2', color: COLORS[1] }]);
       C.lines = rec.lines.map(function (L) { return { id: ++C.nextId, start: L.start, end: L.end, text: L.text, spk: L.spk, src: 'saved' }; });
@@ -340,6 +359,12 @@
     }
     if (C.audioMode === 'low' && muteOnly()) C.audioMode = 'duck';
     normalize(true);
+  }
+
+  /** Keyboard focus on the preview monitor: Space, M, Backspace, Enter and the arrows all reach CS.key from there. */
+  function focusPreview() {
+    if (touchUI) return;
+    try { $('clipMon').focus({ preventScroll: true }); } catch (e) { /* */ }
   }
 
   function muteOnly() { return !!(C && C.provider && C.provider.audioControl === 'mute'); }
@@ -371,7 +396,7 @@
   function loadLink(text) {
     if (ready() && C.linkText != null && String(text) === C.linkText) {
       linkStatus('That clip is already loaded: press Play (Space).', 'ok');
-      try { $('cPlay').focus({ preventScroll: true }); } catch (e) { /* */ }
+      focusPreview();
       return;
     }
     var r;
@@ -382,7 +407,7 @@
     }
     var env = DB.clip.envProblem(r.kind);
     if (env) {
-      linkStatus('Recognised a ' + provLabel(r.kind) + ' link, but it needs the local server (see below).', 'err');
+      linkStatus('Recognised a ' + provLabel(r.kind) + ' link, but ' + envWhy(env) + ' (see below).', 'err');
       showEnv(env);
       return;
     }
@@ -403,7 +428,7 @@
       release();
       showWork(false);
       showEnv(env);
-      linkStatus('"' + clean(item.title, 60) + '" plays through YouTube, which needs the local server (see below).', 'err');
+      linkStatus('"' + clean(item.title, 60) + '" plays through YouTube, but ' + envWhy(env) + ' (see below).', 'err');
       return;
     }
     linkStatus('', '');
@@ -450,7 +475,7 @@
   CS.edit = function () {
     if (!C) { CS.open(); return; }
     // an automatic segment end (2 s after the last line) goes back to the default while editing
-    if (!C.segTouched && C.segAutoEnd != null) C.segEnd = C.segAutoEnd;
+    if (!C.segTouched && C.segAutoEnd != null) { C.segEnd = C.segAutoEnd; C.segAutoEnd = null; }
     G().show('clip');
     showWork(true);
     renderAll();
@@ -513,29 +538,42 @@
     s.hidden = !text;
     s.className = 'way-status' + (kind ? ' is-' + kind : '');
   }
+  /** Short reason for the link status ("..., but <why> (see below).") */
+  function envWhy(msg) {
+    var M = DB.clip.MSG;
+    if (msg === M.needServer) return 'it needs the local server';
+    if (msg === M.offline) return 'you seem to be offline';
+    return "this browser can't show its player";
+  }
   function showEnv(msg) {
-    var p = $('envPanel');
+    var p = $('envPanel'), server = msg === DB.clip.MSG.needServer;
+    // the server steps only when the server is what's missing (offline over http:// it would be wrong advice)
+    $('envHead').textContent = server ? 'One step first: start the local server'
+      : msg === DB.clip.MSG.offline ? "You're offline" : "YouTube and TikTok clips can't play here";
+    $('envSteps').hidden = !server;
     // the steps are listed right under it: say only why here (the full sentence is for toasts)
-    $('envMsg').textContent = msg === DB.clip.MSG.needServer
-      ? "YouTube and TikTok players don't work in a page opened straight from its folder."
-      : msg;
+    $('envMsg').textContent = server ? "YouTube and TikTok players don't work in a page opened straight from its folder." : msg;
     p.hidden = false;
   }
   function hideEnv() { $('envPanel').hidden = true; }
   var noteTimer = 0;
-  function note(text, warn) {
+  /** The note under the transport. warn: shown in red, cleared after 9 s. important: a note the player must see
+   *  (restored lines, a subtitle import's summary). */
+  function note(text, warn, important) {
     var n = $('clipNote');
     n.textContent = text || '';
     n.classList.toggle('is-warn', !!warn);
     clearTimeout(noteTimer);
     if (text && warn) noteTimer = setTimeout(function () { if (n.textContent === text) { n.textContent = ''; n.classList.remove('is-warn'); } }, 9000);
-    // a warning the player can't see right now (scrolled away, small screen) also pops up as a toast
-    if (text && warn && G().screen() === 'clip' && !inView(n)) G().toast(text, { kind: 'warn' });
+    // a warning or important note the player can't fully see right now (scrolled away, small screen) also
+    // pops up as a toast
+    if (text && (warn || important) && G().screen() === 'clip' && !inView(n)) G().toast(text, warn ? { kind: 'warn' } : {});
   }
+  /** The whole element is on screen. */
   function inView(e) {
     if (!e || !e.offsetParent) return false;
     var r = e.getBoundingClientRect(), vh = window.innerHeight || document.documentElement.clientHeight;
-    return r.bottom > 0 && r.top < vh - 8;
+    return r.top >= 0 && r.bottom <= vh + 1;
   }
   function showWork(on) {
     $('clipWork').hidden = !on;
@@ -553,6 +591,8 @@
   }
   function playing() { return !!(ready() && C.provider.playing()); }
   function maxT() { return C.duration > 0 ? C.duration : Math.max(C.segEnd + 30, 600); }
+  /** Where preview playback stops at the latest: embeds a little before the video's own end. */
+  function endT() { return C.duration > 0 ? C.duration - (isEmbed() ? EMBED_END : 0) : Infinity; }
 
   /** Play from `from` (or the current position) until `stopAt` (or on). A later pause, Start dubbing or leaving
    *  the screen cancels a play that is still seeking (C.playTok). */
@@ -587,7 +627,7 @@
     if (!ready()) return;
     if (playing() || starting()) { pause(); return; }
     var t = curTime();
-    if (C.duration && t >= C.duration - 0.1) play(C.segStart, C.segEnd);
+    if (t >= endT() - 0.1) play(C.segStart, C.segEnd);
     else play(null, t < C.segEnd - 0.05 ? C.segEnd : null);
   }
   function playSegment() { if (ready()) play(C.segStart, C.segEnd); }
@@ -624,7 +664,7 @@
     var was = playing(), t = curTime();
     if (!was) {
       // paused: play on from here (or from the segment start if we're past it), and the mark starts now
-      if (t >= C.segEnd - 0.05 || t < C.segStart - 0.05) { t = C.segStart; play(t, C.segEnd); } else play(null, C.segEnd);
+      if (t >= Math.min(C.segEnd, endT()) - 0.05 || t < C.segStart - 0.05) { t = C.segStart; play(t, C.segEnd); } else play(null, C.segEnd);
     }
     var t0 = was ? Math.max(0, t - REACT) : t;
     C.mark = { t0: t0, spk: nextSpeaker(t0) };
@@ -748,6 +788,7 @@
         if (C.duration) s0 = Math.min(s0, Math.max(0, C.duration - 1));
         C.segStart = r2(s0);
         C.segEnd = r2(C.duration ? Math.min(C.duration, s0 + DEF_SEG) : s0 + DEF_SEG);
+        C.segAutoEnd = null;
       }
       fillFromSubs(r.skipped | 0);
     }, function () {
@@ -755,7 +796,9 @@
     });
   }
 
-  function speakerFor(name) {
+  /** The speaker index for a subtitle speaker name. With all MAX_SPK speakers taken, a further name shares the
+   *  last speaker and is listed in over (lower-case name -> name), so the caller can keep it in the line's text. */
+  function speakerFor(name, over) {
     name = clean(name, MAX_NAME) || 'Speaker 1';
     var low = name.toLowerCase();
     for (var i = 0; i < C.speakers.length; i++) if (C.speakers[i].name.toLowerCase() === low) return i;
@@ -768,6 +811,7 @@
       C.speakers.push({ name: name, color: COLORS[C.speakers.length % COLORS.length] });
       return C.speakers.length - 1;
     }
+    if (over) over[low] = name;
     return C.speakers.length - 1;
   }
 
@@ -777,21 +821,33 @@
     try { res = DB.clip.cuesToLines(C.subs, C.segStart, C.segEnd); } catch (e) { res = null; }
     if (!res || !Array.isArray(res.lines)) { note("Those subtitles couldn't be used.", true); return; }
     C.lines = C.lines.filter(function (L) { return L.src !== 'sub'; });
-    var added = 0;
+    var added = 0, over = {};
     res.lines.forEach(function (l) {
       if (C.lines.length >= MAX_LINES || !l || !isFinite(l.start) || !isFinite(l.end)) return;
-      C.lines.push({ id: ++C.nextId, start: r2(l.start + C.segStart), end: r2(l.end + C.segStart), text: clean(l.text, MAX_TEXT), spk: speakerFor(l.who), src: 'sub' });
+      var low = (clean(l.who, MAX_NAME) || 'Speaker 1').toLowerCase(), k = speakerFor(l.who, over);
+      var text = clean(l.text, MAX_TEXT);
+      // a speaker that didn't fit shares the last one: keep who says it in the text
+      if (over[low]) text = clean(over[low] + ': ' + text, MAX_TEXT);
+      C.lines.push({ id: ++C.nextId, start: r2(l.start + C.segStart), end: r2(l.end + C.segStart), text: text, spk: k, src: 'sub' });
       added++;
     });
     C.marks = [];
+    var before = C.lines.length;
     var trimmed = normalize(true);
+    // counted after the overlap fix: a line overlapped by a later one and too short once trimmed is gone, not trimmed
+    var gone = Math.max(0, before - C.lines.length), cut = Math.max(0, trimmed - gone);
+    var kept = C.lines.filter(function (L) { return L.src === 'sub'; }).length;
     renderAll();
-    var dropped = (res.dropped | 0) + (skipped | 0), long = Array.isArray(res.long) ? res.long.length : 0;
-    var msg = added ? 'Imported ' + added + (added === 1 ? ' line' : ' lines') + ' from ' + C.subsName + ' for this segment.' : 'No subtitle lines fall inside this segment (' + fmt(C.segStart) + ' to ' + fmt(C.segEnd) + ').';
-    if (dropped) msg += ' ' + dropped + ' too short or unreadable, skipped.';
+    var short = res.dropped | 0, bad = skipped | 0, long = Array.isArray(res.long) ? res.long.length : 0;
+    var merged = Object.keys(over).length;
+    var msg = kept ? 'Imported ' + kept + (kept === 1 ? ' line' : ' lines') + ' from ' + C.subsName + ' for this segment.' : 'No subtitle lines fall inside this segment (' + fmt(C.segStart) + ' to ' + fmt(C.segEnd) + ').';
+    if (short) msg += ' ' + short + ' too short to dub, skipped.';
     if (long) msg += ' ' + long + ' longer than ' + LONG_LINE + ' s (flagged).';
-    if (trimmed) msg += ' ' + trimNote(trimmed);
-    note(msg, !added);
+    if (cut) msg += ' ' + trimNote(cut);
+    if (gone) msg += ' ' + gone + (gone === 1 ? ' line was' : ' lines were') + ' covered by a later line and dropped.';
+    if (merged) msg += ' ' + merged + ' more ' + (merged === 1 ? 'speaker' : 'speakers') + ' than fit (' + MAX_SPK + ' at most): their lines go to ' + C.speakers[C.speakers.length - 1].name + ', with the name in the text.';
+    if (bad) msg += ' ' + bad + ' unreadable ' + (bad === 1 ? 'cue' : 'cues') + ' in the file skipped.';
+    note(msg, !kept, true);
     $('refillSubs').hidden = true;
     saveSoon();
   }
@@ -894,7 +950,7 @@
     var cut = autoTrimSegment();
     var sc = buildScene();
     if (!sc.lines.length) {
-      if (cut) { C.segEnd = cut.from; renderSeg(); }
+      if (C.segAutoEnd != null) { C.segEnd = C.segAutoEnd; C.segAutoEnd = null; renderSeg(); }
       if (!quiet) {
         var msg = C.lines.length
           ? 'None of your lines are inside the segment (' + fmt(C.segStart) + ' to ' + fmt(C.segEnd) + '). Move the segment, or mark lines inside it.'
@@ -1144,7 +1200,8 @@
     if (outCount) foot += ', ' + outCount + ' outside';
     if (longCount) foot += ', ' + longCount + ' long';
     $('clipFoot').textContent = C.lines.length ? foot : '';
-    $('cStartSub').textContent = inCount ? inCount + (inCount === 1 ? ' line' : ' lines') + ' · ' + fmt(C.segEnd - C.segStart).replace(/^0:/, '') + ' s' : '';
+    var segLen = C.segEnd - C.segStart;
+    $('cStartSub').textContent = inCount ? inCount + (inCount === 1 ? ' line' : ' lines') + ' · ' + (segLen < 60 ? segLen.toFixed(1) + ' s' : fmt(segLen)) : '';
     renderMarks();
     if (opts.reveal != null) revealRow(opts.reveal);
     if (opts.focus) {
@@ -1232,12 +1289,12 @@
     var c = cvc;
     c.setTransform(1, 0, 0, 1, 0, 0);
     var t = curTime(), p = C && C.provider;
-    if (ready() && C.stopAt != null && p.playing() && t >= C.stopAt) {
+    if (ready() && p.playing() && t >= Math.min(C.stopAt != null ? C.stopAt : Infinity, endT())) {
       try { p.pause(); } catch (e) { /* */ }
       C.stopAt = null;
       C.previewId = null;
     }
-    if (C && C.mark && ready() && C.duration && t >= C.duration - 0.05) endMark(false);
+    if (C && C.mark && ready() && C.duration && t >= endT() - 0.05) endMark(false);
     // picture
     if (isEmbed()) c.clearRect(0, 0, W, H);
     else {

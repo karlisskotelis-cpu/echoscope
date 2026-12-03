@@ -63,6 +63,7 @@ const TT_MOCK = fs.readFileSync(path.join(FIX, 'tiktok-mock.html'), 'utf8');
 const SRT = path.join(FIX, 'clip-scene.srt');
 const FEAT0 = 'mFl8nzZuExE'; // DB.FEATURED[0]
 const TT_ID = '7234567890123451111'; // the TikTok stand-in makes ids ending in 1111 12.5 s long
+const END_ID = 'endsAt6sAAA'; // a 6 s YouTube stand-in: its segment ends at the video's own end
 
 /* ---------------- results ---------------- */
 const failures = [], notes = [], allErrors = [];
@@ -339,7 +340,8 @@ async function fileContext(browser, opts, settings) {
 const ytPlayer = (page, id) => page.evaluate((v) => {
   const list = (window.__ytMock && window.__ytMock.created || []).filter((c) => !v || c.videoId === v);
   const p = list.length ? list[list.length - 1].player : null;
-  return p ? { muted: p.muted, vol: p.vol, state: p.state(), calls: p.calls.slice(-200), destroyed: p.calls.indexOf('destroy') >= 0, n: list.length } : null;
+  return p ? { muted: p.muted, vol: p.vol, state: p.state(), calls: p.calls.slice(-200), destroyed: p.calls.indexOf('destroy') >= 0, n: list.length,
+    states: (p.states || []).slice(), media: p.media() } : null;
 }, id || null);
 /** No player left anywhere: no iframes, no <video>, nothing parked, the embed host empty and hidden. */
 async function nothingLeft(page) {
@@ -453,6 +455,11 @@ async function phaseA(browser) {
       c.sceneId === 'clip:' + d.key, 'A: Enter opens the booth with the clip scene (' + c.sceneId + ', 7 lines, offset 2 s)', c && { id: c.sceneId, n: c.lines.length });
     check(Math.abs(c.lines[0].start - 1.4) < 0.01 && c.lines[1].text === 'Not me, I was <b>out back</b>!' && c.lines[1].who !== 'spk2',
       'A: scene lines in scene time (0 = segment start) with the edits', c.lines.slice(0, 2));
+    // the dash cue made two lines back to back: each take still plays to its own line's end
+    const tw = await page.evaluate(() => DB.debug.takeWindows());
+    const b2b = c.lines.map((L, i) => i).filter((i) => i + 1 < c.lines.length && c.lines[i + 1].start - c.lines[i].end < 0.1);
+    check(b2b.length >= 1 && c.lines.every((L, i) => tw[i][1] >= L.end - 1e-6 && tw[i][0] <= L.start),
+      'A: lines back to back (' + b2b.map((i) => (i + 1) + '/' + (i + 2)).join(', ') + '): every take plays its whole line', { lines: c.lines.map((L) => [L.start, L.end]), tw });
     const sub = await page.evaluate(() => ({ who: document.getElementById('subWho').textContent, text: document.getElementById('subText').textContent, bTags: document.querySelectorAll('#subText b').length }));
     check(/VERA/i.test(sub.who) && /projector/.test(sub.text), 'A: the subtitle shows line 1 (' + sub.who + ': ' + sub.text + ')', sub);
     await sleep(500);
@@ -547,6 +554,21 @@ async function phaseA(browser) {
       check(buf.length > 50000 && buf.readUInt32BE(0) === 0x1a45dfa3 && /^dub-booth-clip-box\.webm$/.test(dl.suggestedFilename()),
         'A: Save video gives a WebM file ' + dl.suggestedFilename() + ' (' + Math.round(buf.length / 1024) + ' KB)');
       await page.waitForFunction(() => !document.getElementById('results').hidden, null, { timeout: 15000 });
+      const resNote = () => page.evaluate(() => ({ note: document.getElementById('resNote').textContent, link: !!document.querySelector('#resNote a[download]'),
+        save: !document.getElementById('btnSave').hidden }));
+      let rn = await resNote();
+      check(/^Saved dub-booth-clip-box\.webm \(/.test(rn.note) && rn.link && rn.save, 'A: the results say "' + rn.note + '"', rn);
+      // a note another scene left behind (an online clip's "No Save video ...") must not stay under this scene's
+      // Save video on its next results
+      await page.evaluate(() => { document.getElementById('resNote').textContent = "No Save video for YouTube clips: the platform's player can't be recorded."; });
+      await page.click('#btnAgain');
+      await page.waitForFunction(() => DB.debug.phase() === 'premiere' && document.getElementById('results').hidden, null, { timeout: 8000 });
+      await sleep(400);
+      await page.keyboard.press('Escape'); // skip to the results
+      await page.waitForFunction(() => !document.getElementById('results').hidden, null, { timeout: 8000 });
+      rn = await resNote();
+      check(/^Saved dub-booth-clip-box\.webm \(/.test(rn.note) && !/YouTube/.test(rn.note) && rn.link && rn.save,
+        'A: the next results of the same scene rewrite the note (no stale "No Save video" text): "' + rn.note + '"', rn);
     } else skip('A: MediaRecorder export not supported in this browser');
 
     // leave: the player goes away
@@ -561,6 +583,22 @@ async function phaseA(browser) {
     await page.setInputFiles('#fileInput', path.join(TMP, 'nodur.webm'));
     d = await waitReady(page);
     check(d.status === 'ready' && (Math.abs(d.duration - 6) < 0.3 || d.duration === 0), 'A: a WebM with no duration in the file still opens (duration ' + f3(d.duration) + ')', d);
+    // subtitles with overlaps, a cue too short to dub, a broken cue and 7 speakers: the summary counts what's left
+    const ts = (x) => '00:00:0' + x.toFixed(3).replace('.', ',');
+    const cuesX = [[0.2, 0.6, 'ANNA: one'], [0.7, 1.1, 'BORIS: two'], [1.2, 1.6, 'CLARA: three'], [1.7, 2.1, 'DMITRI: four'], [2.2, 2.6, 'ELENA: five'],
+      [2.7, 3.1, 'FELIX: six'], [3.2, 3.6, 'GRETA: seven'], [3.7, 4.5, 'ANNA: eight'], [4.4, 5.0, 'BORIS: nine'], [5.0, 5.4, 'CLARA: ten'],
+      [5.1, 5.6, 'DMITRI: eleven'], [5.65, 5.75, 'ELENA: tiny']];
+    const srtX = cuesX.map((q, i) => (i + 1) + '\n' + ts(q[0]) + ' --> ' + ts(q[1]) + '\n' + q[2] + '\n').join('\n') + '\n13\n00:00:09,000 --> 00:00:08,000\nBroken timing.\n';
+    fs.writeFileSync(path.join(TMP, 'crowd.srt'), srtX);
+    await page.setInputFiles('#subsInput', path.join(TMP, 'crowd.srt'));
+    await page.waitForFunction(() => /crowd\.srt/.test(document.getElementById('clipNote').textContent), null, { timeout: 5000 });
+    const sx = await page.evaluate(() => ({ note: document.getElementById('clipNote').textContent, foot: document.getElementById('clipFoot').textContent, d: DB.debug.clipSetup() }));
+    const greta = sx.d.lines.find((L) => /seven/.test(L.text));
+    check(/^Imported 10 lines from crowd\.srt/.test(sx.note) && /1 too short to dub/.test(sx.note) && /Trimmed 1 overlapping line/.test(sx.note) &&
+      /1 line was covered by a later line and dropped/.test(sx.note) && /1 unreadable cue in the file/.test(sx.note) && sx.foot === '10 lines in the segment',
+    'A: subtitle import summary matches the list: "' + sx.note + '"', sx.note);
+    check(sx.d.speakers.length === 6 && /1 more speaker than fit \(6 at most\)/.test(sx.note) && greta && greta.text === 'Greta: seven' && greta.spk === 5,
+      'A: a 7th speaker shares the 6th, with the name kept in the text ("' + (greta && greta.text) + '")', { speakers: sx.d.speakers, greta });
     await page.click('#clipBack');
     await screenIs(page, 'reels');
     check(!requests.length, 'A: nothing was requested from the network', requests.slice(0, 5));
@@ -675,6 +713,9 @@ async function phaseB() {
     await sleep(600);
     const res = await page.evaluate(() => DB.debug.lastResult());
     check(res && /^[SABCD]$/.test(res.grade), 'B: results: grade ' + (res && res.grade) + ' (' + (res && res.score) + ')', res);
+    const rl = await page.evaluate(() => Array.prototype.map.call(document.querySelectorAll('#resLines .rl-text'), (e) => e.textContent));
+    check(rl.length === 4 && rl[0] === 'Is this thing on?' && rl[1] === '\u2026' && rl.every((t) => !/say their line/.test(t)),
+      'B: results show a line left without text as "\u2026", not the booth\'s "(say their line!)" hint', rl);
 
     // reload: the same file restores its lines
     await page.reload();
@@ -685,6 +726,12 @@ async function phaseB() {
     const wb = await page.evaluate(() => document.getElementById('clipNote').textContent);
     const same = d.lines.length === linesB.length && d.lines.every((L, i) => L.start === linesB[i].start && L.end === linesB[i].end && L.spk === linesB[i].spk && L.text === linesB[i].text);
     check(wb === 'Welcome back — restored 4 lines for this clip.' && d.restored === 4 && same, 'B: after a reload the same file says "' + wb + '" with the same lines', { d: d.lines, before: linesB });
+    // the end was trimmed to 2 s after the last line for that dub, but the player never set it: the whole default
+    // segment comes back, so a line marked later in the clip is still in the scene
+    check(d.segStart === 0 && Math.abs(d.segEnd - 16) < 0.05, 'B: the restored segment is the whole clip again (' + f3(d.segEnd) + ' s), not the end trimmed for the last dub', [d.segStart, d.segEnd]);
+    await page.evaluate(() => DB.clipSetup._addLine(13.0, 14.2, 0, 'A later line'));
+    const ftB = await page.evaluate(() => ({ foot: document.getElementById('clipFoot').textContent, sub: document.getElementById('cStartSub').textContent }));
+    check(ftB.foot === '5 lines in the segment' && /^5 lines \u00b7 1[56]\.\d s$/.test(ftB.sub), 'B: a line marked after the last dub\'s end counts: "' + ftB.foot + '", "' + ftB.sub + '"', ftB);
   } catch (e) {
     fail('B: ' + (e && e.message ? e.message.split('\n')[0] : e));
     await errShot(page, 'B');
@@ -700,7 +747,7 @@ async function phaseB() {
 async function phaseC(browser) {
   console.log('\nC: YouTube (mock IFrame Player API at its real URL), 1280x800, http://');
   const ctx = await mockContext(browser, { viewport: { width: 1280, height: 800 } }, { mode: 'babble', volume: 1 },
-    { durations: { [FEAT0]: 12, abcdefghijk: 300 }, errors: { errEmbed150: 150 } });
+    { durations: { [FEAT0]: 12, abcdefghijk: 300, [END_ID]: 6 }, errors: { errEmbed150: 150 } });
   const page = await ctx.newPage();
   const errs = watch(page, 'C', ctx._blocked);
   try {
@@ -748,7 +795,18 @@ async function phaseC(browser) {
     check(d.status === 'ready' && d.kind === 'youtube' && d.segStart === 65 && d.segEnd === 110 && d.duration === 300, 'C: t=1m5s becomes the segment start (65 s .. 110 s of a 300 s video)', d);
     await sleep(100);
     const af = await page.evaluate(() => document.activeElement && document.activeElement.id);
-    check(af === 'cPlay', 'C: once a link has loaded, Play has the keyboard focus (so Space and M work at once)', af);
+    check(af === 'clipMon', 'C: once a link has loaded, the preview has the keyboard focus (so Space, M and Enter work at once)', af);
+    // Enter there means Start dubbing (on a focused Play button it used to play the clip instead)
+    await page.keyboard.press('Enter');
+    await sleep(200);
+    const en = await page.evaluate(() => ({ screen: DB.debug.state().screen, playing: DB.debug.clipSetup().playing, sub: document.getElementById('cStartSub').textContent,
+      note: document.getElementById('clipNote').textContent, ae: document.activeElement && document.activeElement.id }));
+    check(en.screen === 'clip' && !en.playing && en.sub === 'Mark a line first' && /Mark at least one line first/.test(en.note) && en.ae === 'clipMon',
+      'C: Enter right after the link loads is Start dubbing (no lines yet, so it says to mark one), not Play', en);
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => DB.debug.clipSetup().playing, null, { timeout: 8000 });
+    await page.keyboard.press('Space');
+    check(!(await cs(page)).playing, 'C: Space on the focused preview plays and pauses the clip');
     for (const bad of ['https://www.youtube.com/playlist?list=PL123', 'https://www.youtube.com/@SomeChannel', 'https://vimeo.com/123456', '']) {
       await page.fill('#linkInput', bad);
       await page.click('#linkLoad');
@@ -804,7 +862,8 @@ async function phaseC(browser) {
     check(esc.screen === 'clip' && !esc.playing && escP.state === 2 && esc.lines === 3, 'C: Esc while the preview plays pauses it and stays on the setup', { esc, state: escP.state });
     await page.fill('#clipLines > li:nth-child(1) .cl-text', 'Do you know the muffin man?');
     await page.press('#clipLines > li:nth-child(1) .cl-text', 'Enter');
-    await page.click('#cStart');
+    await page.focus('#clipMon');
+    await page.keyboard.press('Enter'); // Start dubbing
     await screenIs(page, 'booth');
     await sleep(300);
     let c = await cl(page);
@@ -861,7 +920,7 @@ async function phaseC(browser) {
     // while the scene runs (the premiere's outro follows it, with the clip holding its last frame)
     const live = sm.filter((s) => s.prem === 'live' && s.t != null && s.t > 0.3 && s.t < cDur - 0.2 && !s.done);
     const ins = live.filter((s) => duckZone(lines, s.t, 0.12) === 'in'), outs = live.filter((s) => duckZone(lines, s.t, 0.12) === 'out');
-    check(ins.length > 15 && ins.every((s) => s.muted === true && s.level === 0), 'C: premiere: muted inside every line window (' + ins.length + ' samples)', ins.filter((s) => !s.muted).slice(0, 3));
+    check(ins.length > 15 && ins.every((s) => s.muted === true && s.level === 0), 'C: premiere: muted inside every line window (' + ins.length + ' samples)', ins.filter((s) => !(s.muted === true && s.level === 0)).slice(0, 3));
     check(outs.length > 5 && outs.every((s) => s.muted === false && s.vol === 100 && s.level === 1), 'C: premiere: unmuted at volume 100 between the lines (' + outs.length + ' samples)', outs.filter((s) => s.muted || s.vol !== 100).slice(0, 3));
     const pd = live.filter((s) => s.drift != null).map((s) => s.drift);
     check(pd.length > 40 && maxAbs(pd) < 0.25, 'C: premiere: the scene clock follows the player time (max |player - scene| ' + f3(maxAbs(pd)) + ' s)', pd.filter((x) => Math.abs(x) >= 0.25).slice(0, 5));
@@ -887,20 +946,72 @@ async function phaseC(browser) {
     check(clean(left), 'C: leaving to the shelf destroys the player (no iframe left)', left);
     const card = await page.evaluate((id) => { const b = document.querySelector('.fs-card[data-yt="' + id + '"]'); return { badge: b.querySelector('.fs-badge').textContent, best: b.querySelector('.reel-best').textContent }; }, FEAT0);
     check(card.badge === 'Ready' && card.best === res.grade, 'C: the Famous card now says "Ready" with the best grade ' + card.best, card);
+    // the end was never set by the player: saved untrimmed and flagged, so it's trimmed again on every start
+    const rec0 = await page.evaluate((k) => { try { return JSON.parse(localStorage.getItem('dubbooth.clip.' + k)); } catch (e) { return null; } }, 'yt:' + FEAT0);
+    check(rec0 && rec0.segAuto === true && rec0.segStart === 0 && rec0.segEnd === 12 && rec0.lines.length === 3,
+      'C: the saved setup keeps the untrimmed segment end (12 s) and that the player never set it', rec0 && { segAuto: rec0.segAuto, seg: [rec0.segStart, rec0.segEnd] });
+    // (a note another clip left behind: loading a clip must clear it, even when it goes straight to the booth)
+    await page.evaluate(() => { const n = document.getElementById('clipNote'); n.textContent = 'None of your saved lines are inside the segment.'; n.classList.add('is-warn'); });
     await page.click('.fs-card[data-yt="' + FEAT0 + '"]');
     await screenIs(page, 'booth', 15000);
     c = await cl(page);
     check(c.lines.length === 3 && c.lines[0].text === 'Do you know the muffin man?' && c.kind === 'youtube', 'C: a Ready Famous scene goes straight to the booth with its lines', c.lines);
+    const lastEnd2 = Math.max.apply(null, c.lines.map((L) => L.end));
+    check(Math.abs(c.duration - (lastEnd2 + 2)) < 0.06, 'C: straight to the booth, the scene still ends 2 s after the last line (' + f3(c.duration) + ' s, not the whole 12 s)', { dur: c.duration, lastEnd2 });
     await page.click('#btnEditLines');
     await screenIs(page, 'clip');
-    check((await cs(page)).lines.length === 3, 'C: Edit lines goes back to its setup');
+    d = await cs(page);
+    check(d.lines.length === 3 && d.segEnd === 12, 'C: Edit lines goes back to its setup, with the whole default segment again (lines marked later still count)', { n: d.lines.length, segEnd: d.segEnd });
+    const nt = await page.evaluate(() => ({ text: document.getElementById('clipNote').textContent, warn: document.getElementById('clipNote').classList.contains('is-warn') }));
+    check(!/saved lines/.test(nt.text) && !nt.warn, 'C: no stale note from an earlier clip after the direct start ("' + nt.text + '")', nt);
 
-    // error 150
+    // a clip whose segment ends at the video's own end (the default for clips up to 90 s): the player is paused a
+    // little before it, so it never reaches ENDED (YouTube's end screen with suggested videos in the monitor)
+    await page.fill('#linkInput', 'https://youtu.be/' + END_ID);
+    await page.click('#linkLoad');
+    d = await waitReady(page);
+    check(d.status === 'ready' && d.duration === 6 && d.segEnd === 6, 'C: a 6 s video gets the whole clip as its segment', d);
+    await page.evaluate(() => DB.clipSetup._addLine(3.6, 5.8, 0, 'Right at the end'));
+    const sub6 = await page.evaluate(() => document.getElementById('cStartSub').textContent);
+    check(sub6 === '1 line \u00b7 6.0 s', 'C: Start dubbing says "' + sub6 + '" (a short segment\'s length is not zero-padded)', sub6);
+    const endRun = async (label, start, isOn) => {
+      const n0 = (await ytPlayer(page, END_ID)).states.length;
+      await start();
+      await page.waitForFunction(isOn, null, { timeout: 10000 });
+      let maxT = 0;
+      for (let i = 0; i < 200; i++) {
+        const x = await page.evaluate(() => { const p = DB.clipSetup.active(); return { t: p ? p.time() : 0, on: p ? p.playing() : false }; });
+        maxT = Math.max(maxT, x.t);
+        if (!(await page.evaluate(isOn))) break;
+        await sleep(40);
+      }
+      await sleep(500);
+      const yp6 = await ytPlayer(page, END_ID);
+      const st = yp6.states.slice(n0);
+      check(st.indexOf(0) < 0 && yp6.state === 2 && maxT < 6 - 0.1 && yp6.media < 6 - 0.1,
+        'C: ' + label + ' pauses the player before its end (furthest ' + f3(maxT) + ' s of 6; states ' + st.join(',') + ', never 0 = ENDED)', { st, state: yp6.state, maxT, media: yp6.media });
+    };
+    await endRun('the setup preview (Play from start)', () => page.click('#cFromStart'), () => DB.debug.clipSetup().playing);
+    await page.focus('#clipMon');
+    await page.keyboard.press('Enter');
+    await screenIs(page, 'booth');
+    c = await cl(page);
+    check(c.duration === 6, 'C: the scene ends with the video (last line + 2 s is past its end)', c.duration);
+    await endRun('rehearse', () => page.keyboard.press('p'), () => DB.debug.phase() === 'rehearse' || DB.debug.phase() === 'cueing');
+    await page.click('#btnEditLines');
+    await screenIs(page, 'clip');
+
+    // error 150 (on a small phone-sized window: the card with the reason and Try again sits below the ways in)
+    await page.setViewportSize({ width: 360, height: 640 });
     await page.fill('#linkInput', 'https://youtu.be/errEmbed150');
     await page.click('#linkLoad');
     d = await waitReady(page);
-    const em = await page.evaluate(() => ({ link: document.getElementById('linkStatus').textContent, msg: document.getElementById('clipMsg').textContent }));
-    check(d.status === 'error' && /owner doesn't allow it to be played inside other sites/.test(em.link + em.msg), 'C: error 150 -> "' + em.msg + '"', em);
+    await sleep(150);
+    const em = await page.evaluate(() => { const r = document.getElementById('clipMsgCard').getBoundingClientRect(); return { link: document.getElementById('linkStatus').textContent,
+      msg: document.getElementById('clipMsg').textContent, top: r.top, bottom: r.bottom, vh: innerHeight, ae: document.activeElement && document.activeElement.id }; });
+    check(d.status === 'error' && /owner doesn't allow it to be played inside other sites/.test(em.link) && /owner doesn't allow it to be played inside other sites/.test(em.msg), 'C: error 150 -> "' + em.msg + '" (also under the link)', em);
+    check(em.top >= 0 && em.bottom <= em.vh && em.ae === 'clipRetry', 'C: at 360x640 the error card is scrolled into view and Try again has the focus', em);
+    await page.setViewportSize({ width: 1280, height: 800 });
     const ec = await page.evaluate(() => ({ card: !document.getElementById('clipMsgCard').hidden, acts: !document.getElementById('clipMsgActs').hidden,
       retry: !!document.getElementById('clipRetry').offsetParent, other: !!document.getElementById('clipOther').offsetParent,
       work: !!document.getElementById('clipWork').offsetParent, frames: document.querySelectorAll('#embedHost iframe').length, made: window.__ytMock.created.length }));
@@ -942,6 +1053,33 @@ async function phaseC(browser) {
       const m2 = await page2.evaluate(() => document.getElementById('clipMsg').textContent);
       check(d2.status === 'error' && m2 === "Can't reach YouTube — check your internet connection." && (how === 'blocked' ? secs < 4 : secs > 9 && secs < 13),
         'C: the YouTube API ' + (how === 'blocked' ? 'is blocked' : 'never answers') + ' -> "' + m2 + '" after ' + secs.toFixed(1) + ' s', d2);
+      if (how === 'blocked') {
+        // the reason sits under the pasted link too, and Try again has the focus
+        const lk = await page2.evaluate(() => ({ link: document.getElementById('linkStatus').textContent, ae: document.activeElement && document.activeElement.id }));
+        check(lk.link === "Can't reach YouTube — check your internet connection." && lk.ae === 'clipRetry', 'C: a pasted link that fails: the reason under the link field, focus on Try again', lk);
+        // a Famous scene that fails: nothing was pasted, so the link field's status stays as it was; the card names the scene
+        await page2.click('#clipOther');
+        await page2.click('#clipBack');
+        await screenIs(page2, 'reels');
+        await page2.click('.fs-card[data-yt="' + FEAT0 + '"]');
+        await screenIs(page2, 'clip');
+        const d3 = await waitReady(page2, 8000);
+        const fe = await page2.evaluate(() => ({ link: document.getElementById('linkStatus').textContent, err: document.getElementById('linkStatus').classList.contains('is-err'),
+          msg: document.getElementById('clipMsg').textContent, ae: document.activeElement && document.activeElement.id }));
+        check(d3.status === 'error' && !fe.err && !/didn't load/.test(fe.link) && /^Couldn't load "Do You Know the Muffin Man\?"\. Can't reach YouTube/.test(fe.msg) && fe.ae === 'clipRetry',
+          'C: a Famous scene that fails says so on the card ("' + fe.msg + '"), not under the empty link field; Try again has the focus', fe);
+        // offline over http://: the panel says so, without telling the player to start a server they already run
+        await page2.click('#clipOther');
+        await ctx2.setOffline(true);
+        await page2.fill('#linkInput', 'https://youtu.be/BDuZqYeNiOA');
+        await page2.click('#linkLoad');
+        await sleep(150);
+        const off = await page2.evaluate(() => ({ link: document.getElementById('linkStatus').textContent, head: document.getElementById('envHead').textContent,
+          steps: !document.getElementById('envSteps').hidden, panel: !document.getElementById('envPanel').hidden, msg: document.getElementById('envMsg').textContent }));
+        check(off.panel && off.head === "You're offline" && !off.steps && /offline/.test(off.msg) && /you seem to be offline/.test(off.link) && !/local server/.test(off.link + off.head + off.msg),
+          'C: offline: "' + off.head + '" / "' + off.link + '" (no local-server steps)', off);
+        await ctx2.setOffline(false);
+      }
     } catch (e) {
       fail('C-' + how + ': ' + (e && e.message ? e.message.split('\n')[0] : e));
       await errShot(page2, 'C-' + how);
@@ -1099,8 +1237,10 @@ async function phaseE(browser) {
     await screenIs(page, 'reels');
     await page.click('.fs-card[data-yt="' + FEAT0 + '"]');
     await screenIs(page, 'clip');
-    const env = await page.evaluate(() => ({ shown: !document.getElementById('envPanel').hidden, msg: document.getElementById('envMsg').textContent, panel: document.getElementById('envPanel').textContent }));
-    check(env.shown && /opened straight from its folder/.test(env.msg) && /localhost:8765/.test(env.panel), 'E: a Famous scene from file:// shows the same panel', env);
+    const env = await page.evaluate(() => ({ shown: !document.getElementById('envPanel').hidden, msg: document.getElementById('envMsg').textContent, panel: document.getElementById('envPanel').textContent,
+      head: document.getElementById('envHead').textContent, steps: !document.getElementById('envSteps').hidden }));
+    check(env.shown && /opened straight from its folder/.test(env.msg) && /localhost:8765/.test(env.panel) && env.steps && env.head === 'One step first: start the local server',
+      'E: a Famous scene from file:// shows the same panel, with its heading and the steps', env);
     check(!requests.length, 'E: nothing was requested from the network', requests);
     check(clean(await nothingLeft(page)), 'E: no player left behind');
   } catch (e) {

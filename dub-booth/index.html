@@ -173,9 +173,9 @@
         </div>
 
         <div class="env-panel" id="envPanel" role="alert" hidden>
-          <b>One step first: start the local server</b>
+          <b id="envHead">One step first: start the local server</b>
           <p id="envMsg"></p>
-          <ul>
+          <ul id="envSteps">
             <li><b>Windows:</b> double-click <code>start.bat</code> in the game's folder (or right-click <code>serve.ps1</code> &rarr; Run with PowerShell).</li>
             <li><b>Mac / Linux:</b> run <code>./start.sh</code> in the game's folder.</li>
             <li>Then open <code>localhost:8765</code> in your browser. Your own video files work without it.</li>
@@ -192,7 +192,7 @@
 
         <div class="clip-work" id="clipWork" hidden>
           <div class="clip-stage">
-            <div class="monitor clip-monitor">
+            <div class="monitor clip-monitor" id="clipMon" tabindex="-1" aria-label="Clip preview. Space plays, hold M to mark a line, Enter starts dubbing">
               <div class="glass" id="clipGlass">
                 <canvas id="clipCv" aria-label="Clip preview"></canvas>
                 <div class="slate" id="clipSlate">LOADING</div>
@@ -254,7 +254,7 @@
               <label><input type="radio" name="amode" value="full"><span>Full</span></label>
             </fieldset>
             <p class="amode-note" id="amodeNote"></p>
-            <button class="btn btn-gold btn-premiere" id="cStart" type="button"><svg class="i"><use href="#i-mic"></use></svg>Start dubbing<small class="pb-sub" id="cStartSub"></small></button>
+            <button class="btn btn-gold btn-premiere" id="cStart" type="button"><svg class="i"><use href="#i-mic"></use></svg>Start dubbing<kbd class="kb-only">Enter</kbd><small class="pb-sub" id="cStartSub"></small></button>
           </aside>
         </div>
         <div class="drop-veil clip-drop" aria-hidden="true"><div><svg class="i"><use href="#i-film"></use></svg><b>Drop your video (and subtitles)</b><span>It stays on your device.</span></div></div>
